@@ -35,6 +35,23 @@ class FilesSecurityTest(support.IsolatedBackendTest):
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
 
+    async def test_diff_and_patch_outputs_preview_as_text(self):
+        directory = self.session_dir / "artifacts"
+        directory.mkdir()
+        content = "--- a/file.txt\n+++ b/file.txt\n@@ -1 +1 @@\n-before\n+after\n"
+        names = ("change.diff", "fix.patch")
+        prefix = f"/api/native/files/sessions/{support.SESSION_ID}"
+        for name in names:
+            (directory / name).write_text(content)
+
+        listing = self.client.get(f"{prefix}/artifacts")
+        self.assertEqual(listing.status_code, 200)
+        self.assertEqual({item["name"]: item["kind"] for item in listing.json()["items"]}, dict.fromkeys(names, "text"))
+        for name in names:
+            response = self.client.get(f"{prefix}/artifact-preview", params={"path": f"artifacts/{name}"})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["content"], content)
+
     async def test_browse_only_exposes_visible_scoped_entries(self):
         (self.uploads_root / "notes.txt").write_text("hello")
         (self.uploads_root / ".env").write_text("secret")

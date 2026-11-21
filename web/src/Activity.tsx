@@ -1,3 +1,5 @@
+import { DiffView } from './DiffView';
+import { looksLikeDiff } from './diff';
 import * as stylex from '@stylexjs/stylex';
 import { ChevronDown, ChevronRight, CodeXml, ExternalLink, File, FilePenLine, Globe, History, ListTodo, NotebookPen, Search, Terminal } from 'lucide-react';
 import type { ChatMessage, ToolCallBlock } from './types';
@@ -63,6 +65,7 @@ function Action({ call, result, onZoom, isExpanded, onExpandedChange, onOpenSess
   const fileMatch = filePath?.match(/^\/Users\/[^/]+\/\.aside\/u\/\d+\/sessions\/[^/]+_([^/]+)\/(.+)$/);
   const fileUrl = fileMatch ? `/api/sessions/${encodeURIComponent(fileMatch[1])}/file/${fileMatch[2].split('/').map(encodeURIComponent).join('/')}` : undefined;
   const rawOutput = result?.blocks.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n').trim() ?? '';
+  const hasDiff = looksLikeDiff(rawOutput);
   const output = normalizeToolOutput(rawOutput);
   const model = isSubagent ? rawOutput.match(/^model:\s*(.+)$/m)?.[1] : undefined;
   const childSessionId = isSubagent ? getString(args, 'session_id', 'task_id') ?? rawOutput.match(/^(?:session_id|task_id):\s*([A-Za-z0-9_-]+)/m)?.[1] : undefined;
@@ -96,7 +99,7 @@ function Action({ call, result, onZoom, isExpanded, onExpandedChange, onOpenSess
       {isExpanded && <>{name && <span {...stylex.props(styles.label)}>Tool · {name}</span>}
       {hasInput && <><span {...stylex.props(styles.label)}>Input</span><pre {...stylex.props(styles.output)}>{JSON.stringify(input, undefined, 2)}</pre></>}
       {typeof args?.code === 'string' && <><span {...stylex.props(styles.label)}>Code</span><pre {...stylex.props(styles.output)}>{args.code}</pre></>}
-      {rawOutput && <><span {...stylex.props(styles.label)}>Result</span><pre {...stylex.props(styles.output)}>{rawOutput}</pre></>}</>}
+      {rawOutput && <><span {...stylex.props(styles.label)}>Result</span>{hasDiff ? <DiffView source={rawOutput} variant="tool" /> : <pre {...stylex.props(styles.output)}>{rawOutput}</pre>}</>}</>}
     </details>}
   </section>;
 
@@ -106,6 +109,7 @@ function Action({ call, result, onZoom, isExpanded, onExpandedChange, onOpenSess
     if (isSubagent && args?.action === 'spawn') return;
     if (output === '[]') return 'No open tabs.';
     if (/^\(no matching history\)/.test(output)) return 'No matching history.';
+    if (hasDiff) return 'Code changes available.';
     if (observed.length) return;
     if (isSnapshot) return 'Page inspected.';
     if (page) return;
