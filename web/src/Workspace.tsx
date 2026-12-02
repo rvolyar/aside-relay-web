@@ -145,6 +145,9 @@ export function Workspace({ chat, notify, onClose, onOpenSession, onNewProjectCh
     setMutating(true);
     try {
       await chat.request(`/api/native/workspace${path}`, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
+      if (path === '/preferences') {
+        setSectionData(current => ({ ...current, preferences: { ...object(current.preferences), ...body } }));
+      }
       notify(success, 'success');
       setForm(undefined);
       await refresh();
@@ -1360,16 +1363,19 @@ function Account({ value, isMutating, mutate, openForm }: SectionProps) {
   }
 }
 
+const RECENT_CHAT_LIMIT_OPTIONS = ['3', '5', '10'];
+
 function Preferences({ value, isMutating, mutate }: Omit<SectionProps, 'openForm'>) {
   const state = object(value);
   const tabs = object(state.agentTabs);
   const taskNotifications = object(state.agentTaskNotifications);
   const sound = object(state.completionSound);
-  const [draft, setDraft] = useState(() => ({
+  const recentLimit = text(state.sidebarRecentChatLimit);
+  const [saved, setSaved] = useState(() => ({
     defaultPermissionMode: text(state.defaultPermissionMode) || 'default',
     followUpBehavior: text(state.followUpBehavior) || 'queue',
     tabCleanupMinutes: text(tabs.closeAfterIdleMinutes) || 'never',
-    sidebarRecentChatLimit: text(state.sidebarRecentChatLimit) || String(DEFAULT_RECENT_CHAT_LIMIT),
+    sidebarRecentChatLimit: RECENT_CHAT_LIMIT_OPTIONS.includes(recentLimit) ? recentLimit : String(DEFAULT_RECENT_CHAT_LIMIT),
     needsAttention: bool(taskNotifications.needsAttention),
     taskCompletions: bool(taskNotifications.taskCompletions),
     routineCompletions: bool(taskNotifications.routineCompletions),
@@ -1377,6 +1383,10 @@ function Preferences({ value, isMutating, mutate }: Omit<SectionProps, 'openForm
     sidepanelSessionOnTabChange: text(state.sidepanelSessionOnTabChange) || 'new-session',
     timezone: text(state.timezone)
   }));
+  const [draft, setDraft] = useState(saved);
+  const previousPayload = preferencePayload(saved);
+  const changes = Object.fromEntries(Object.entries(preferencePayload(draft)).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(previousPayload[key])));
+  const hasChanges = Object.keys(changes).length > 0;
   return (
     <form
       {...stylex.props(styles.formCard)}
@@ -1420,14 +1430,13 @@ function Preferences({ value, isMutating, mutate }: Omit<SectionProps, 'openForm
         </select>
       </Field>
       <Field label="Recent chats in sidebar">
-        <input
-          type="number"
-          min="1"
-          max="50"
+        <select
           value={draft.sidebarRecentChatLimit}
           {...stylex.props(ui.field)}
           onChange={(event) => setDraft((current) => ({ ...current, sidebarRecentChatLimit: event.target.value }))}
-        />
+        >
+          {RECENT_CHAT_LIMIT_OPTIONS.map(limit => <option key={limit} value={limit}>{limit}</option>)}
+        </select>
       </Field>
       <Field label="Sidebar when browser tab changes">
         <select
@@ -1467,35 +1476,33 @@ function Preferences({ value, isMutating, mutate }: Omit<SectionProps, 'openForm
         checked={draft.completionSound}
         onChange={(completionSound) => setDraft((current) => ({ ...current, completionSound }))}
       />
-      <Button type="submit" variant="primary" disabled={isMutating}>
+      <Button type="submit" variant="primary" disabled={isMutating || !hasChanges}>
         <Save size={16} />
         {isMutating ? 'Saving…' : 'Save preferences'}
       </Button>
     </form>
   );
 
-  function savePreferences() {
-    return mutate({
-      path: '/preferences',
-      method: 'PATCH',
-      body: {
-        defaultPermissionMode: draft.defaultPermissionMode,
-        followUpBehavior: draft.followUpBehavior,
-        agentTabs: {
-          closeAfterIdleMinutes: draft.tabCleanupMinutes === 'never' ? null : Number(draft.tabCleanupMinutes)
-        },
-        agentTaskNotifications: {
-          needsAttention: draft.needsAttention,
-          taskCompletions: draft.taskCompletions,
-          routineCompletions: draft.routineCompletions
-        },
-        completionSound: { enabled: draft.completionSound },
-        sidebarRecentChatLimit: draft.sidebarRecentChatLimit,
-        sidepanelSessionOnTabChange: draft.sidepanelSessionOnTabChange,
-        timezone: draft.timezone
+  async function savePreferences() {
+    if (!hasChanges || isMutating) return;
+    if (await mutate({ path: '/preferences', method: 'PATCH', body: changes, success: 'Native preferences updated.' })) setSaved(draft);
+  }
+
+  function preferencePayload(fields: typeof draft): JsonObject {
+    return {
+      defaultPermissionMode: fields.defaultPermissionMode,
+      followUpBehavior: fields.followUpBehavior,
+      agentTabs: { closeAfterIdleMinutes: fields.tabCleanupMinutes === 'never' ? null : Number(fields.tabCleanupMinutes) },
+      agentTaskNotifications: {
+        needsAttention: fields.needsAttention,
+        taskCompletions: fields.taskCompletions,
+        routineCompletions: fields.routineCompletions,
       },
-      success: 'Native preferences updated.'
-    });
+      completionSound: { enabled: fields.completionSound },
+      sidebarRecentChatLimit: fields.sidebarRecentChatLimit,
+      sidepanelSessionOnTabChange: fields.sidepanelSessionOnTabChange,
+      timezone: fields.timezone,
+    };
   }
 }
 

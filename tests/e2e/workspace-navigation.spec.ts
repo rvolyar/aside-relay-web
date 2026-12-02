@@ -139,6 +139,33 @@ test('preference conflict reloads native state instead of keeping a stale draft'
   await expect(workspace.getByLabel('Timezone')).toHaveValue('Remote/Changed');
 });
 
+test('sidebar count sends only a supported value and persists after reopening preferences', async ({ page }) => {
+  const state = workspaceState();
+  const changes: unknown[] = [];
+  let releaseReads = () => {};
+  const delayedRead = new Promise<void>(resolve => { releaseReads = resolve; });
+  await installWorkspaceApi(page, state);
+  await page.route('**/api/native/workspace/preferences', async route => {
+    if (route.request().method() === 'PATCH') changes.push(route.request().postDataJSON());
+    else if (changes.length) await delayedRead;
+    return route.fallback();
+  });
+  const workspace = await openWorkspace(page);
+  await openSection(workspace, 'Native preferences');
+  const count = workspace.getByLabel('Recent chats in sidebar');
+  await expect(count.locator('option')).toHaveText(['3', '5', '10']);
+  await count.selectOption('5');
+  await workspace.getByRole('button', { name: 'Save preferences' }).click();
+  await expect(page.getByText('Native preferences updated.')).toBeVisible();
+  expect(changes).toEqual([{ sidebarRecentChatLimit: '5' }]);
+  try {
+    await backToWorkspace(workspace);
+    await openSection(workspace, 'Native preferences');
+    await expect(count).toHaveValue('5');
+    expect(state.preferences.sidebarRecentChatLimit).toBe('5');
+  } finally { releaseReads(); }
+});
+
 function workspaceState() {
   const project = { id: 'project-demo', name: 'Demo Project', workspacePath: '/workspace/demo', sessionId: SESSION_A };
   const routine = { id: 'routine-daily', name: 'Daily release brief', prompt: 'Summarize recent release changes.', rrule: 'FREQ=DAILY;BYHOUR=9', status: 'active' };
