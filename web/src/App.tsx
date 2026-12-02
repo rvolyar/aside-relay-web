@@ -34,8 +34,23 @@ const TOAST_HIDDEN = { opacity: 0, y: -16, scale: .96 };
 const SWIPE_AXIS_THRESHOLD = 10;
 const DRAWER_SWIPE_DISTANCE = 48;
 const HORIZONTAL_GESTURE_RATIO = 1.25;
+const DRAFTS_STORAGE_KEY = 'asideRelayDrafts';
+const INCOGNITO_DRAFT_PREFIX = ':incognito:';
 type Panel = 'settings' | 'browser' | 'workspace' | 'files';
 const panelsByPath: Record<string, Panel | undefined> = { '/settings': 'settings', '/tabs': 'browser', '/workspace': 'workspace', '/files': 'files' };
+
+function loadDrafts(): Record<string, string> {
+  try {
+    const value: unknown = JSON.parse(sessionStorage.getItem(DRAFTS_STORAGE_KEY) ?? '{}');
+    if (isRecord(value)) {
+      return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => {
+        const [key, draft] = entry;
+        return !key.startsWith(INCOGNITO_DRAFT_PREFIX) && typeof draft === 'string' && draft.length > 0;
+      }));
+    }
+  } catch { /* Drafts still work in memory when storage is unavailable. */ }
+  return {};
+}
 
 export function App() {
   const chat = useChat();
@@ -59,10 +74,19 @@ export function App() {
   const [browserTarget, setBrowserTarget] = useState<string>();
   const [deleteTarget, setDeleteTarget] = useState<Pick<ChatSession, 'id' | 'title'>>();
   const [zoom, setZoom] = useState<string>();
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [drafts, setDrafts] = useState(loadDrafts);
   const [revision, setRevision] = useState(0);
-  const draftKey = chat.sessionId ?? (runOptions?.mode === 'incognito' ? ':incognito' : ':new');
+  const draftKey = runOptions?.mode === 'incognito'
+    ? INCOGNITO_DRAFT_PREFIX + (chat.sessionId ?? '')
+    : chat.sessionId ?? ':new';
   const draft = drafts[draftKey] ?? '';
+  useLayoutEffect(() => {
+    try {
+      const saved = Object.entries(drafts).filter(([key]) => !key.startsWith(INCOGNITO_DRAFT_PREFIX));
+      if (saved.length) sessionStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(Object.fromEntries(saved)));
+      else sessionStorage.removeItem(DRAFTS_STORAGE_KEY);
+    } catch { /* Drafts still work in memory when storage is unavailable. */ }
+  }, [drafts]);
   function setDraft(update: string | ((current: string) => string)) {
     setDrafts(current => {
       const next = typeof update === 'function' ? update(current[draftKey] ?? '') : update;
