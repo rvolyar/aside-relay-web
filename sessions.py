@@ -352,7 +352,7 @@ async def tail_messages(session_id: str, start_offset: int = 0,
 
 # --------------------------------------------------------------------- 데몬 프록시
 async def live_sessions() -> list[dict]:
-    args = [config.ASIDE_BIN, "session", "list"]
+    args = [config.ASIDE_BIN, "session", "list", "--host", "local", "--json"]
     if config.ASIDE_ACCOUNT:
         args += ["--account", config.ASIDE_ACCOUNT]
     proc = await asyncio.create_subprocess_exec(
@@ -370,17 +370,13 @@ async def live_sessions() -> list[dict]:
         raise
     if proc.returncode != 0:
         raise RuntimeError("Aside session list failed")
-    text = out.decode("utf-8", "replace").strip()
-    if text == "No sessions.":
-        return []
-    items = []
-    for line in text.splitlines():
-        match = re.fullmatch(r"([A-Za-z0-9]{12,32})  (\S+)  (ephemeral|persistent)  (.*?)  (\S+)", line)
-        if not match:
-            raise RuntimeError("Unrecognized Aside session list output")
-        sid, status, kind, title, updated = match.groups()
-        items.append({"id": sid, "status": status, "ephemeral": kind == "ephemeral",
-                      "title": title, "updatedAt": updated})
+    value = json.loads(out)
+    items = value.get("sessions") if isinstance(value, dict) else None
+    if not isinstance(items, list) or any(
+        not isinstance(item, dict) or not isinstance(item.get("id"), str)
+        for item in items
+    ):
+        raise RuntimeError("Unrecognized Aside session list output")
     return items
 
 

@@ -180,3 +180,27 @@ test('success toast preserves the dark theme and layout, then dismisses itself',
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', canvas);
   expect(await header.boundingBox()).toEqual(before);
 });
+
+test('a conversation can move to Archive and be deleted after confirmation', async ({ page, mockAside }) => {
+  const sidebar = await openConversations(page);
+  await sidebar.getByRole('button', { name: 'Show all' }).click();
+  const options = sidebar.getByRole('button', { name: 'Options for Bravo conversation' });
+  await options.click();
+  await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
+  await expect(page.getByText('Conversation archived.')).toBeVisible();
+  await expect(options).toHaveCount(0);
+  await sidebar.getByRole('button', { name: 'Archive', exact: true }).click();
+  await expect(options).toBeVisible();
+  await options.click();
+  await page.getByRole('menuitem', { name: 'Delete conversation' }).click();
+
+  const confirmation = page.getByRole('dialog', { name: 'Delete conversation?' });
+  await expect(confirmation).toContainText('Bravo conversation');
+  await confirmation.getByRole('button', { name: 'Cancel' }).click();
+  expect(mockAside.calls.some(call => call.method === 'DELETE')).toBe(false);
+  await options.click();
+  await page.getByRole('menuitem', { name: 'Delete conversation' }).click();
+  await confirmation.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.getByText('Conversation deleted.')).toBeVisible();
+  await expect.poll(() => mockAside.sessions.some(session => session.id === SESSION_B)).toBe(false);
+});
