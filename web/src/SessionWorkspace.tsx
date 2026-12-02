@@ -24,11 +24,12 @@ type WorkspaceQuestion = {
 
 type WorkspaceSuspension = {
   kind: 'approval' | 'action-confirmation' | 'ask-user-question';
-  toolCallId: string;
+  key: string;
   title: string;
   message?: string;
   questions: WorkspaceQuestion[];
   canAlwaysAllow: boolean;
+  requiresHost: boolean;
 };
 
 type WorkspaceAgent = {
@@ -59,7 +60,7 @@ export type SessionWorkspaceState = {
   outputs: WorkspaceOutput[];
 };
 
-type WorkspacePanel = 'agents' | 'todos' | 'summary';
+type WorkspacePanel = 'agents' | 'todos' | 'summary' | { suspensionKey: string };
 
 export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onStateChange }: {
   chat: UseChat;
@@ -80,7 +81,7 @@ export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onSta
   const sessionId = chat.sessionId;
   const sessionIdRef = useRef(sessionId);
   const publishState = useEffectEvent((next: SessionWorkspaceState | undefined) => onStateChange?.(next));
-  const suspensionKey = state?.suspension?.toolCallId;
+  const suspensionKey = state?.suspension?.key;
 
   useLayoutEffect(() => {
     sessionIdRef.current = sessionId;
@@ -169,7 +170,7 @@ export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onSta
   }
 
   async function runSuspensionCommand(body: Record<string, unknown>, successMessage: string) {
-    if (!state?.suspension || isResolving || !sessionId) return;
+    if (!state?.suspension || state.suspension.requiresHost || resolvingRevisionRef.current !== undefined || !sessionId) return;
     const suspension = state.suspension;
     const optimisticState = { ...state, suspension: undefined };
     const commandSessionId = sessionId;
@@ -205,19 +206,22 @@ export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onSta
     }
   }
 
+  const suspension = state.suspension;
+  const openedSuspension = typeof panel === 'object' && suspension?.key === panel.suspensionKey ? suspension : undefined;
+  const openedPanel = typeof panel === 'string' ? panel : openedSuspension ? 'suspension' : undefined;
   return <aside aria-label="Session workspace" {...stylex.props(styles.workspace)}>
-    {state.suspension && <button type="button" {...stylex.props(styles.attention)} onClick={() => setPanel('summary')}><MessageSquareMore size={16} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>{state.suspension.title}</span><strong>Respond</strong></button>}
+    {suspension && <button type="button" {...stylex.props(styles.attention)} onClick={() => setPanel({ suspensionKey: suspension.key })}><MessageSquareMore size={16} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>{suspension.title}</span><strong>{suspension.requiresHost ? 'Review' : 'Respond'}</strong></button>}
     {hasToolbar && <div {...stylex.props(styles.toolbar)}>
       {state.agents.length > 0 && <button type="button" {...stylex.props(styles.chip)} aria-label={`Open agents, ${agentCounts.active} active, ${agentCounts.complete} complete, ${agentCounts.failed} failed`} onClick={() => setPanel('agents')}><AsideIcon size={15} /><span>{state.agents.length} agents</span>{agentCounts.active > 0 && <LoaderCircle size={13} {...stylex.props(styles.spinner)} aria-hidden="true" />}</button>}
       {state.todos.length > 0 && <button type="button" {...stylex.props(styles.chip)} aria-label={`Open tasks, ${completedTodos} of ${state.todos.length} complete`} onClick={() => setPanel('todos')}><ListTodo size={15} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>{completedTodos}/{state.todos.length} tasks</span></button>}
       {state.summary && <button type="button" {...stylex.props(styles.chip)} onClick={() => setPanel('summary')}>Details</button>}
       {state.outputs.length > 0 && onOutputs && <button type="button" {...stylex.props(styles.chip)} onClick={onOutputs}><Files size={15} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>{state.outputs.length} outputs</span></button>}
     </div>}
-    <AnimatePresence>{panel && <Dialog key={panel} title={panel === 'agents' ? 'Agents' : panel === 'todos' ? 'Tasks' : state.suspension?.title ?? 'Session details'} onClose={() => setPanel(undefined)}>
-      {panel === 'agents' && <AgentPanel agents={state.agents} onOpenSession={onOpenSession} />}
-      {panel === 'todos' && <TodoPanel todos={state.todos} />}
-      {panel === 'summary' && state.suspension && <SuspensionPanel suspension={state.suspension} answers={answers} customAnswers={customAnswers} customAnswer={customAnswer} isAlwaysAllowed={isAlwaysAllowed} isResolving={isResolving} onAnswer={(id, values) => setAnswers(current => ({ ...current, [id]: values }))} onQuestionCustomAnswer={(id, value) => setCustomAnswers(current => ({ ...current, [id]: value }))} onCustomAnswer={setCustomAnswer} onAlwaysAllowed={setAlwaysAllowed} onResolve={resolve} onCancelQuestion={cancelQuestion} />}
-      {panel === 'summary' && !state.suspension && <DialogDescription>{state.summary}</DialogDescription>}
+    <AnimatePresence>{openedPanel && <Dialog key={openedPanel} title={openedPanel === 'agents' ? 'Agents' : openedPanel === 'todos' ? 'Tasks' : openedSuspension?.title ?? 'Session details'} onClose={() => setPanel(undefined)}>
+      {openedPanel === 'agents' && <AgentPanel agents={state.agents} onOpenSession={onOpenSession} />}
+      {openedPanel === 'todos' && <TodoPanel todos={state.todos} />}
+      {openedSuspension && <SuspensionPanel suspension={openedSuspension} answers={answers} customAnswers={customAnswers} customAnswer={customAnswer} isAlwaysAllowed={isAlwaysAllowed} isResolving={isResolving} onAnswer={(id, values) => setAnswers(current => ({ ...current, [id]: values }))} onQuestionCustomAnswer={(id, value) => setCustomAnswers(current => ({ ...current, [id]: value }))} onCustomAnswer={setCustomAnswer} onAlwaysAllowed={setAlwaysAllowed} onResolve={resolve} onCancelQuestion={cancelQuestion} />}
+      {openedPanel === 'summary' && <DialogDescription>{state.summary}</DialogDescription>}
     </Dialog>}</AnimatePresence>
   </aside>;
 }
@@ -267,8 +271,10 @@ function SuspensionPanel({ suspension, answers, customAnswers, customAnswer, isA
   </>;
   if (suspension.kind === 'approval') return <>
     {suspension.message && <DialogDescription>{suspension.message}</DialogDescription>}
-    {suspension.canAlwaysAllow && <label {...stylex.props(styles.checkbox)}><input type="checkbox" checked={isAlwaysAllowed} onChange={event => onAlwaysAllowed(event.currentTarget.checked)} />Do not ask again for this permission</label>}
-    <DialogActions><Button disabled={isResolving} onClick={() => void onResolve({ verdict: 'deny', always: suspension.canAlwaysAllow && isAlwaysAllowed })}>Deny</Button><Button disabled={isResolving} variant="primary" onClick={() => void onResolve({ verdict: 'allow', always: suspension.canAlwaysAllow && isAlwaysAllowed })}>Allow</Button></DialogActions>
+    {suspension.requiresHost ? <DialogDescription>Review this request in Aside on your Mac or through Aside’s Remote Control. The task stays paused until you respond there.</DialogDescription> : <>
+      {suspension.canAlwaysAllow && <label {...stylex.props(styles.checkbox)}><input type="checkbox" checked={isAlwaysAllowed} onChange={event => onAlwaysAllowed(event.currentTarget.checked)} />Do not ask again for this permission</label>}
+      <DialogActions><Button disabled={isResolving} onClick={() => void onResolve({ verdict: 'deny', always: suspension.canAlwaysAllow && isAlwaysAllowed })}>Deny</Button><Button disabled={isResolving} variant="primary" onClick={() => void onResolve({ verdict: 'allow', always: suspension.canAlwaysAllow && isAlwaysAllowed })}>Allow</Button></DialogActions>
+    </>}
   </>;
   const isReady = suspension.questions.every(question => (answers[question.id]?.length ?? 0) > 0 || !!customAnswers[question.id]?.trim());
   return <form onSubmit={event => { event.preventDefault(); void onResolve({ answers: suspension.questions.map(question => ({ header: question.title, answer: customAnswers[question.id]?.trim() ? `custom: ${customAnswers[question.id].trim()}` : (answers[question.id] ?? []).join(', ') })) }); }}>
@@ -307,16 +313,18 @@ function parseSuspension(value: Record<string, unknown> | undefined): WorkspaceS
   const kind = value.kind === 'action-confirmation' || value.kind === 'ask-user-question' ? value.kind : value.kind === 'approval' || value.kind === 'permission-approval' ? 'approval' : undefined;
   if (!kind) return;
   const request = isRecord(value.request) ? value.request : undefined;
+  const scope = isRecord(request?.scope) ? request.scope : undefined;
   const source = isRecord(request?.source) ? request.source : undefined;
   const rawQuestions = Array.isArray(value.questions) ? value.questions : Array.isArray(request?.questions) ? request.questions : [];
   const questions = rawQuestions.flatMap(parseQuestion);
   return {
     kind,
-    toolCallId: typeof value.toolCallId === 'string' ? value.toolCallId : typeof value.tool_call_id === 'string' ? value.tool_call_id : '',
+    key: getText(value.id, value.requestId, value.toolCallId, value.tool_call_id) ?? '',
     title: getText(value.title, request?.title) ?? (kind === 'ask-user-question' ? `${APP_NAME} needs your answer` : kind === 'approval' ? 'Approval needed' : 'Confirmation needed'),
-    message: getText(value.message, request?.message, request?.description) ?? (kind === 'approval' ? describeApproval(request?.scope) : undefined),
+    message: getText(value.message, request?.message, request?.description) ?? (kind === 'approval' ? describeApproval(scope) : undefined),
     questions,
     canAlwaysAllow: !(typeof source?.taskId === 'string' && source.taskId.length > 0),
+    requiresHost: kind === 'approval' && scope?.type === 'computer',
   };
 }
 
@@ -373,8 +381,9 @@ function getText(...values: unknown[]) {
   return values.find((value): value is string => typeof value === 'string' && value.trim().length > 0)?.trim();
 }
 
-function describeApproval(value: unknown) {
-  if (!isRecord(value) || typeof value.type !== 'string') return;
+function describeApproval(value: Record<string, unknown> | undefined) {
+  if (!value || typeof value.type !== 'string') return;
+  if (value.type === 'computer') return 'Access this computer';
   if (value.type === 'tool') return typeof value.tool === 'string' ? `Run ${value.tool}` : 'Run a tool';
   if (value.type === 'file') return `${value.mode === 'read' ? 'Read' : 'Write'} ${typeof value.path === 'string' ? value.path : 'a file'}`;
   if (value.type === 'browser') return `${value.action === 'read' ? 'Read' : value.action === 'modify' ? 'Modify' : 'Download from'} browser${typeof value.url === 'string' ? ` · ${value.url}` : ''}`;

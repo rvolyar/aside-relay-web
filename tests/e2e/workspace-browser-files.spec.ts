@@ -14,6 +14,46 @@ test('subagent approval omits always-allow and resolves optimistically', async (
   expect(mockAside.calls.some(call => call.path.endsWith('/command') && Reflect.get(call.body as object, 'command') === 'resolve-suspension' && Reflect.get(Reflect.get(call.body as object, 'response') as object, 'always') === false)).toBe(true);
 });
 
+test('computer access stays pending until it is answered in Aside', async ({ page, mockAside }) => {
+  mockAside.workspace = {
+    status: 'suspended', summary: 'Waiting for permission.', agents: [], todos: [], outputs: [],
+    suspension: {
+      id: 'computer-approval-1', kind: 'approval', toolCallId: 'tool-computer-1',
+      request: { scope: { type: 'computer', actions: ['read'] } },
+    },
+  };
+  await page.goto(`/c/${SESSION_A}`);
+  const approval = page.getByRole('button', { name: 'Approval needed Review' });
+  await approval.click();
+  const dialog = page.getByRole('dialog', { name: 'Approval needed' });
+  await expect(dialog.getByText('Access this computer')).toBeVisible();
+  await expect(dialog.getByText(/Review this request in Aside on your Mac/)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /^(Allow|Deny)$/ })).toHaveCount(0);
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+  expect(mockAside.calls.filter(call => call.path.endsWith('/command'))).toHaveLength(0);
+
+  mockAside.workspace = { ...mockAside.workspace, status: 'running', suspension: undefined };
+  await expect(dialog).toBeHidden();
+  await expect(approval).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Details', exact: true })).toBeVisible();
+  expect(mockAside.calls.filter(call => call.path.endsWith('/command'))).toHaveLength(0);
+});
+
+test('an ordinary browser approval can still be denied once', async ({ page, mockAside }) => {
+  mockAside.workspace = {
+    status: 'suspended', summary: 'Waiting for permission.', agents: [], todos: [], outputs: [],
+    suspension: { kind: 'approval', toolCallId: 'tool-browser-1', request: { scope: { type: 'browser', action: 'read' } } },
+  };
+  await page.goto(`/c/${SESSION_A}`);
+  await page.getByRole('button', { name: 'Approval needed Respond' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Approval needed' });
+  await dialog.getByRole('button', { name: 'Deny', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(mockAside.calls.filter(call => call.path.endsWith('/command')).map(call => call.body)).toEqual([
+    { command: 'resolve-suspension', response: { verdict: 'deny', always: false } },
+  ]);
+});
+
 test('browser preview supports keyboard movement, minimize, restore, expand, and close', async ({ page }) => {
   await page.goto(`/c/${SESSION_A}`);
   const preview = page.getByRole('region', { name: 'Browser preview' });
