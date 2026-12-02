@@ -1,12 +1,56 @@
 # aside-relay
 
-Use [Aside](https://aside.dev) from your phone or browser. This self-hosted web app
+Use [Aside](https://aside.com/download) from your phone or browser. This self-hosted web app
 connects to the Aside app and CLI on your Mac, with live conversations, browser
 previews, interactive HTML visuals, and completion notifications.
 
 **Cloudflare and Cloudflare Access are optional.** You can use localhost,
 Tailscale, your own VPN, or an HTTPS address on your own domain. The bridge has
 its own access-token login; no separate AI API key is required.
+
+## Set up on your iPhone with Codex
+
+Open Codex on the Mac that will run Aside. Copy the prompt below into a new chat.
+You’ll handle sign-ins and iPhone prompts as they come up. Your Mac hosts the app,
+and your iPhone reaches it privately through Tailscale.
+
+```text
+Set up Aside Relay on this Mac so I can use my own Aside account from my
+iPhone. Read https://github.com/rvolyar/aside-relay-web and follow its Mac,
+authentication, Tailscale Serve, and iPhone steps. Do what you can on the Mac
+and tell me when you need me to sign in or confirm something on my phone.
+If you’re running in the cloud, tell me and give me the commands to run on
+the Mac instead.
+
+1. Check Git, Python 3.11+, a Node.js version supported by the README, and
+   npm. Install missing prerequisites. Help me install Aside and Tailscale
+   from their official sources. Verify that the Aside CLI (usually
+   ~/.local/bin/aside) connects with --host local to my intended Aside
+   account and browser profile.
+2. Clone https://github.com/rvolyar/aside-relay-web.git into a permanent
+   directory such as ~/projects/aside-relay-web. Set up .venv, install
+   requirements.txt, and run npm ci and npm run build. On a fresh install,
+   run .venv/bin/python scripts/setup.py --yes. Run .venv/bin/python server.py
+   and test a harmless chat and browser preview on http://127.0.0.1:8799.
+   Stop that test server, then install and verify the login service with
+   .venv/bin/python scripts/setup.py --install-service. Preserve any existing
+   Relay installation, configuration, or service. Ask before replacing it.
+3. Help me connect the Mac and iPhone to the same Tailscale network. Inspect
+   existing Serve and Funnel routes. Keep Relay bound to 127.0.0.1 and use
+   private Tailscale Serve only. If HTTPS port 443 is free, run
+   tailscale serve --bg --https=443 http://127.0.0.1:8799
+   and give me the exact HTTPS URL. Use a free port if needed. Preserve other
+   routes, keep Funnel off for Relay, and leave Aside approvals enabled.
+4. Walk me through opening that URL in iPhone Safari, then Share → Add to
+   Home Screen. Turn on Open as Web App if shown. Launch the new icon and
+   paste the bridge token in Settings → Access token → Connect. Help me copy
+   it privately from ~/.aside-relay/token. Keep it out of chat, logs, and URLs.
+   Help me enable notifications if I want them.
+5. Verify chat and browser preview from the Home Screen app with Wi-Fi off
+   and Tailscale connected over cellular. Explain how to keep the Mac awake,
+   online, and signed in with Aside running. Tell me what you verified and
+   what still needs my help.
+```
 
 ## Screenshots
 
@@ -113,6 +157,7 @@ Click any image to view it at full size.
 
 ## Setup guide
 
+- [Set up on your iPhone with Codex](#set-up-on-your-iphone-with-codex)
 - [Choose a hosting route](#choose-a-hosting-route)
 - [Install and test on the Mac](#install-and-test-on-the-mac)
 - [Authentication](#authentication)
@@ -305,7 +350,7 @@ before assigning a hostname or port already used by another application.
 
 ### 1. Prerequisites
 
-- macOS, with the [Aside app](https://aside.dev) installed and signed in.
+- macOS, with the [Aside app](https://aside.com/download) installed and signed in.
 - Aside CLI installed and authenticated for the same account as the browser profile.
 - Python **3.11 or later**. The bridge uses `asyncio.timeout`; the WebSocket
   dependency also requires 3.11+. The setup wizard's older 3.10 check is insufficient.
@@ -356,8 +401,8 @@ Keep Aside and that profile running under the same logged-in Mac user.
 ```bash
 mkdir -p "$HOME/projects"
 cd "$HOME/projects"
-git clone https://github.com/mym0404/aside-relay.git
-cd aside-relay
+git clone https://github.com/rvolyar/aside-relay-web.git
+cd aside-relay-web
 python3.13 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip
 .venv/bin/python -m pip install -r requirements.txt
@@ -566,6 +611,7 @@ address accessible to permitted devices in your tailnet.
    ```bash
    tailscale status
    tailscale serve status
+   tailscale funnel status
    tailscale serve --bg --https=443 http://127.0.0.1:8799
    tailscale serve status
    ```
@@ -1090,8 +1136,8 @@ replacement for this policy.
 1. Finish one HTTPS hosting route. For private Tailscale/VPN, connect the phone
    first. Use the final stable hostname, without certificate warnings.
 2. Open it in Safari and connect using the bridge token if prompted.
-3. Choose **Share → Add to Home Screen**, then open the installed app. Connect
-   again if its storage is separate from Safari's.
+3. Choose **Share → Add to Home Screen**. Turn on **Open as Web App** if shown,
+   then launch it from the Home Screen. Connect again if prompted.
 4. On **iOS/iPadOS 16.4 or later**, choose **Settings → Notifications → Enable
    notifications** in that Home Screen app and allow the system prompt. Permission
    must follow this user action; a regular iPhone Safari tab is insufficient.
