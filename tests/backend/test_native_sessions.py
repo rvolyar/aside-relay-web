@@ -112,6 +112,32 @@ class NativeSessionContractTests(support.IsolatedBackendTest):
         ))
         self.assertEqual(calls[1], ("projects.list", {"accountId": ACCOUNT_ID}, False))
 
+    async def test_unassigned_and_named_project_filters_preserve_remaining_matches(self):
+        previews = [
+            {"id": "FIRSTSESSION1", "status": "idle"},
+            {"id": "OTHERSESSION2", "projectId": "project-other", "status": "idle"},
+            {"id": "NAMEDSESSION3", "projectId": "project-one", "status": "idle"},
+            {"id": "LASTSESSION04", "projectId": None, "status": "idle"},
+        ]
+        calls = self.stub({
+            "sessions.listPreviewItems": lambda value, _mutation: previews[
+                value["cursor"]:value["cursor"] + value["limit"]
+            ],
+        })
+        filters = {"limit": "2", "noProject": "true", "projectId": "project-one", "status": "idle"}
+        async with support.api_client() as client:
+            first = await client.get("/api/native/sessions", params=filters)
+            second = await client.get("/api/native/sessions", params={**filters, "cursor": first.json()["nextCursor"]})
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual([item["id"] for item in first.json()["items"]], ["FIRSTSESSION1", "NAMEDSESSION3"])
+        self.assertEqual(first.json()["nextCursor"], 3)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual([item["id"] for item in second.json()["items"]], ["LASTSESSION04"])
+        self.assertIsNone(second.json()["nextCursor"])
+        self.assertEqual([value["cursor"] for _, value, _ in calls], [0, 3])
+        self.assertTrue(all("projectIds" not in value and value["statuses"] == ["idle"] for _, value, _ in calls))
+
     async def test_list_rejects_invalid_filters_before_native_call(self):
         async with support.api_client() as client:
             invalid_status = await client.get("/api/native/sessions", params={"status": "unknown"})

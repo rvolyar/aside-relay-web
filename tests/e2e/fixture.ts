@@ -259,11 +259,14 @@ export class MockAside {
     const delayed = this.delayedNativePage;
     if (delayed?.cursor === cursor) { this.delayedNativePage = undefined; await delayed.gate.promise; }
     const query = (url.searchParams.get('q') ?? '').toLowerCase();
-    const projectId = url.searchParams.get('projectId');
+    const projectIds = url.searchParams.getAll('projectId');
+    const noProject = url.searchParams.get('noProject') === 'true';
     const statuses = url.searchParams.getAll('status');
     const archived = url.searchParams.get('archived');
     let items = this.sessions.filter(item => !query || item.title.toLowerCase().includes(query));
-    if (projectId) items = items.filter(item => item.projectId === projectId);
+    if (projectIds.length || noProject) {
+      items = items.filter(item => item.projectId ? projectIds.includes(item.projectId) : noProject);
+    }
     if (statuses.length) items = items.filter(item => statuses.includes(item.status));
     if (archived === 'only') items = items.filter(item => this.nativeArchivedOverrides.get(item.id) ?? item.archived);
     else if (archived === 'exclude') items = items.filter(item => !(this.nativeArchivedOverrides.get(item.id) ?? item.archived));

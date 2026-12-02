@@ -388,7 +388,8 @@ async def native_session_previews(*, limit: int = 50, cursor: int = 0,
                                   parent: str = "root",
                                   project_ids: list[str] | None = None,
                                   statuses: list[str] | None = None,
-                                  order: str = "desc") -> dict:
+                                  order: str = "desc",
+                                  include_no_project: bool = False) -> dict:
     """Aside's native session index, including full-history search and filters."""
     value = {
         "accountId": ACCOUNT_ID,
@@ -403,11 +404,15 @@ async def native_session_previews(*, limit: int = 50, cursor: int = 0,
     }
     if q:
         value["q"] = q
-    if project_ids:
+    if project_ids and not include_no_project:
         value["projectIds"] = project_ids
     if statuses:
         value["statuses"] = statuses
-    items = await daemon.call("sessions.listPreviewItems", value)
+    if include_no_project:
+        items, next_cursor = await _previews_with_unassigned(value, set(project_ids or []))
+    else:
+        items = await daemon.call("sessions.listPreviewItems", value)
+        next_cursor = cursor + limit if len(items) == limit else None
     decorated = []
     for item in items:
         suspension = item.get("suspension") if isinstance(item.get("suspension"), dict) else None
@@ -431,8 +436,33 @@ async def native_session_previews(*, limit: int = 50, cursor: int = 0,
         })
     return {
         "items": decorated,
-        "nextCursor": cursor + limit if len(items) == limit else None,
+        "nextCursor": next_cursor,
     }
+
+
+async def _previews_with_unassigned(value: dict, project_ids: set[str]) -> tuple[list[dict], int | None]:
+    # Aside filters project IDs but does not expose a filter for unassigned chats.
+    limit = value["limit"]
+    cursor = value["cursor"]
+    scan_limit = 200
+    items = []
+    for _ in range(8):
+        page = await daemon.call("sessions.listPreviewItems", {**value, "limit": scan_limit, "cursor": cursor})
+        matches = [(index, item) for index, item in enumerate(page)
+                   if not item.get("projectId") or item["projectId"] in project_ids]
+        remaining = limit - len(items)
+        items.extend(item for _, item in matches[:remaining])
+        if len(matches) >= remaining:
+            consumed = matches[remaining - 1][0] + 1
+            # Resume immediately after the last match. Later matches in this batch
+            # belong to the next Relay page, even when the daemon batch is short.
+            has_more = consumed < len(page) or len(page) == scan_limit
+            return items, cursor + consumed if has_more else None
+        if len(page) < scan_limit:
+            return items, None
+        cursor += len(page)
+    # Keep each request bounded when there are long runs of nonmatching chats.
+    return items, cursor
 
 
 async def native_child_sessions(session_id: str) -> list[dict]:

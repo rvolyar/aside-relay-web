@@ -29,12 +29,72 @@ test('native-only conversation options load pin details from the real details co
 test('show all sends server-side status and search filters', async ({ page, mockAside }) => {
   const sidebar = await openConversations(page);
   await sidebar.getByRole('button', { name: 'Show all' }).click();
-  await sidebar.getByRole('combobox', { name: 'Filter by status' }).selectOption('suspended');
+  await sidebar.getByRole('button', { name: 'Filter by status' }).click();
+  await page.getByRole('menu', { name: 'Statuses' }).getByRole('menuitemcheckbox', { name: 'Needs attention' }).click();
+  await page.keyboard.press('Escape');
   await expect(sidebar.getByText('Bravo conversation')).toBeVisible();
   await expect(sidebar.getByText('Alpha conversation')).toHaveCount(0);
 
   await sidebar.getByRole('textbox', { name: 'Search conversations' }).fill('bravo');
   await expect.poll(() => mockAside.calls.some(call => call.path.includes('/api/native/sessions?') && call.path.includes('status=suspended') && call.path.includes('q=bravo'))).toBe(true);
+});
+
+test('groups by project and combines project and status checklists', async ({ page, mockAside }) => {
+  mockAside.sessions[0].projectId = 'project-one-01';
+  mockAside.sessions[1].projectId = 'project-two-02';
+  mockAside.sessions[2].projectId = 'project-three-03';
+  await page.route('**/api/native/projects', route => route.fulfill({ json: { items: [
+    { id: 'project-one-01', name: 'Camping trip' },
+    { id: 'project-two-02', name: 'Home projects' },
+    { id: 'project-three-03', name: 'Studio' },
+  ] } }));
+  const sidebar = await openConversations(page);
+  await sidebar.getByRole('button', { name: 'Show all' }).click();
+  await expect(sidebar.getByRole('heading', { name: 'Camping trip' })).toBeVisible();
+  await expect(sidebar.getByRole('heading', { name: 'Home projects' })).toBeVisible();
+  await expect(sidebar.getByRole('heading', { name: 'Studio' })).toBeVisible();
+
+  const filter = sidebar.getByRole('button', { name: 'Filter by project' });
+  await filter.click();
+  const projects = page.getByRole('menu', { name: 'Projects' });
+  await projects.getByRole('menuitemcheckbox', { name: 'Camping trip' }).click();
+  await projects.getByRole('menuitemcheckbox', { name: 'Home projects' }).click();
+  await projects.getByRole('menuitemcheckbox', { name: 'No project' }).click();
+  await expect(projects.getByRole('menuitemcheckbox', { name: 'Camping trip' })).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+  await expect(filter).toBeFocused();
+  await expect(filter).toHaveText('3 projects');
+
+  await sidebar.getByRole('button', { name: 'Filter by status' }).click();
+  const statuses = page.getByRole('menu', { name: 'Statuses' });
+  await statuses.getByRole('menuitemcheckbox', { name: 'Needs attention' }).click();
+  await statuses.getByRole('menuitemcheckbox', { name: 'Completed' }).click();
+  await page.keyboard.press('Escape');
+  await expect.poll(() => mockAside.calls.some(call => {
+    const url = new URL(call.path, 'http://localhost');
+    return url.pathname === '/api/native/sessions'
+      && url.searchParams.getAll('projectId').join(',') === 'project-one-01,project-two-02'
+      && url.searchParams.getAll('status').join(',') === 'suspended,idle'
+      && url.searchParams.get('noProject') === 'true';
+  })).toBe(true);
+  await expect(sidebar.getByText('Alpha conversation')).toBeVisible();
+  await expect(sidebar.getByText('Bravo conversation')).toBeVisible();
+  await expect(sidebar.getByText('Delta conversation')).toBeVisible();
+  await expect(sidebar.getByRole('heading', { name: 'Studio' })).toHaveCount(0);
+});
+
+test('pinned toggle is keyboard accessible and preserves unread pinned conversations', async ({ page, mockAside }) => {
+  mockAside.sessions[1].isPinned = true;
+  const sidebar = await openConversations(page);
+  await sidebar.getByRole('button', { name: 'Show all' }).click();
+  await expect(sidebar.getByText('Alpha conversation')).toBeVisible();
+  const pinned = sidebar.getByRole('checkbox', { name: 'Show pinned conversations' });
+  await expect(pinned).toBeChecked();
+  await pinned.focus();
+  await pinned.press('Space');
+  await expect(pinned).not.toBeChecked();
+  await expect(sidebar.getByText('Alpha conversation')).toHaveCount(0);
+  await expect(sidebar.getByText('Bravo conversation')).toBeVisible();
 });
 
 test('session menu performs optimistic pin, rename, unread, and archive actions', async ({ page, mockAside }) => {
@@ -92,7 +152,9 @@ test('a delayed old page cannot append after the status filter changes', async (
     return showMore.count();
   }).toBe(1);
   await sidebar.getByRole('button', { name: 'Show more' }).click();
-  await sidebar.getByRole('combobox', { name: 'Filter by status' }).selectOption('suspended');
+  await sidebar.getByRole('button', { name: 'Filter by status' }).click();
+  await page.getByRole('menu', { name: 'Statuses' }).getByRole('menuitemcheckbox', { name: 'Needs attention' }).click();
+  await page.keyboard.press('Escape');
   release();
 
   await expect(sidebar.getByText('Bravo conversation')).toBeVisible();
