@@ -36,15 +36,10 @@ test('long press menu remains open after release and edits a user message', asyn
   expect(mockAside.calls.some(call => call.path === `/api/native/sessions/${SESSION_A}/command` && Reflect.get(call.body as object, 'command') === 'edit-user-message' && Reflect.get(call.body as object, 'seq') === 0)).toBe(true);
 });
 
-test('assistant actions add context, navigate turns, and create a native side chat', async ({ page, mockAside }) => {
+test('assistant actions add context and create a native side chat', async ({ page, mockAside }) => {
   let menu = await openMessageMenu(page, 'Response');
   await menu.getByRole('menuitem', { name: 'Add to chat' }).click();
   await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue(/> Hello from the assistant\./);
-
-  menu = await openMessageMenu(page, 'Response');
-  await menu.getByRole('menuitem', { name: /Jump to turn/ }).click();
-  await expect(page.getByRole('dialog', { name: 'Jump to turn' })).toBeVisible();
-  await page.getByRole('button', { name: 'Hello Aside' }).click();
 
   menu = await openMessageMenu(page, 'Response');
   await menu.getByRole('menuitem', { name: 'Ask in side chat' }).click();
@@ -53,4 +48,15 @@ test('assistant actions add context, navigate turns, and create a native side ch
   await dialog.getByRole('button', { name: 'Send' }).click();
   await expect(page).toHaveURL(new RegExp(`/c/${SIDECHAT}$`));
   expect(mockAside.calls.some(call => call.path === `/api/native/sessions/${SESSION_A}/command` && Reflect.get(call.body as object, 'command') === 'sidechat')).toBe(true);
+});
+
+test('a tap after long press opens the turn picker', async ({ page }, testInfo) => {
+  const menu = await openMessageMenu(page, 'Response', true);
+  const jump = menu.getByRole('menuitem', { name: /Jump to turn/ });
+  if (testInfo.project.name === 'mobile-webkit') await jump.tap();
+  else await jump.click();
+  const turns = page.getByRole('dialog', { name: 'Jump to turn' });
+  await expect(turns).toBeVisible();
+  await turns.getByRole('button', { name: 'Hello Aside' }).click();
+  await expect(turns).toBeHidden();
 });

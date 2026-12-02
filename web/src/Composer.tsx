@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
-import { ArrowUp, FileText, Mic, Plus, Square, X } from 'lucide-react';
+import { ArrowUp, FileText, Plus, Square, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { tokens } from './tokens.stylex';
 import { ICON_STROKE, OPEN_DIALOG_SELECTOR, BrowserIcon, IconButton, styles as ui } from './ui';
@@ -9,17 +9,12 @@ import { ModelPicker, useModelSelection } from './ModelPicker';
 import { ContextPicker, type ContextReference } from './ContextPicker';
 
 type Attachment = { key: string; preview?: string; name: string; mime: string; upload?: UploadAttachment; hasError?: boolean };
-type SpeechRecognitionResult = { 0?: { transcript?: string } };
-type SpeechRecognitionEvent = { resultIndex: number; results: ArrayLike<SpeechRecognitionResult> };
-type SpeechRecognitionLike = { continuous: boolean; interimResults: boolean; lang: string; onresult?: (event: SpeechRecognitionEvent) => void; onend?: () => void; onerror?: () => void; start: () => void; stop: () => void };
-type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
-
 const MAX_ATTACHMENTS = 12;
 const COMPACT_DRAFT_HEIGHT = 28;
 const MAX_DRAFT_HEIGHT = 160;
 
-export function Composer({ chat, onBrowser, draft, setDraft, revision, notify, textSize, uiFont, isKeyboardOpen, runOptions }: {
-  chat: UseChat; onBrowser: () => void; draft: string; setDraft: (value: string) => void; revision: number; notify: (text: string, kind?: 'error' | 'success') => void; textSize: number; uiFont: string; isKeyboardOpen: boolean; runOptions?: RunOptions;
+export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision, notify, textSize, uiFont, isKeyboardOpen, runOptions }: {
+  chat: UseChat; onBrowser: () => void; draft: string; draftKey: string; setDraft: (value: string) => void; revision: number; notify: (text: string, kind?: 'error' | 'success') => void; textSize: number; uiFont: string; isKeyboardOpen: boolean; runOptions?: RunOptions;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const footerRef = useRef<HTMLElement>(null);
@@ -27,8 +22,21 @@ export function Composer({ chat, onBrowser, draft, setDraft, revision, notify, t
   const shouldReduceMotion = useReducedMotion();
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
-  const recognitionRef = useRef<SpeechRecognitionLike | undefined>(undefined);
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [attachmentDrafts, setAttachmentDrafts] = useState<Record<string, Attachment[]>>({});
+  const attachmentDraftsRef = useRef(new Map<string, Attachment[]>());
+  const attachments = attachmentDrafts[draftKey] ?? [];
+  function updateAttachments(key: string, update: (current: Attachment[]) => Attachment[]) {
+    const next = update(attachmentDraftsRef.current.get(key) ?? []);
+    if (next.length) attachmentDraftsRef.current.set(key, next);
+    else attachmentDraftsRef.current.delete(key);
+    setAttachmentDrafts(current => {
+      if (next.length) return { ...current, [key]: next };
+      if (!(key in current)) return current;
+      const remaining = { ...current };
+      delete remaining[key];
+      return remaining;
+    });
+  }
   const [hasFocus, setFocus] = useState(false);
   const [followUpBehavior, setFollowUpBehavior] = useState<'queue' | 'steer'>('queue');
   useEffect(() => {
@@ -46,35 +54,26 @@ export function Composer({ chat, onBrowser, draft, setDraft, revision, notify, t
     return () => { controller.abort(); window.removeEventListener('aside:preferences-changed', refreshPreference); };
   }, [chat.request, chat.isReady, chat.authError]);
   const [isAddingContext, setAddingContext] = useState(false);
-  const [isDictating, setDictating] = useState(false);
-  const [speechRecognition] = useState<SpeechRecognitionConstructor | undefined>(() => {
-    const browser = window as typeof window & { SpeechRecognition?: SpeechRecognitionConstructor; webkitSpeechRecognition?: SpeechRecognitionConstructor };
-    return browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
-  });
   const isExpanded = isKeyboardOpen || hasFocus && matchMedia('(pointer: fine)').matches;
-  const attachmentRef = useRef<Attachment[]>([]);
   const draftRef = useRef(draft);
   // A touch submits before iOS can blur the input; its later click must not send again or activate the replacement Stop button.
   const isTouchSubmissionRef = useRef(false);
   const pendingPreviewRevokesRef = useRef<string[]>([]);
   const submittedPreviewRevokesRef = useRef(new Map<string, { canRevoke: boolean; hasUnmounted: boolean }>());
   const revisionRef = useRef(revision);
-  useEffect(() => { draftRef.current = draft; }, [draft]);
-  useEffect(() => { attachmentRef.current = attachments; }, [attachments]);
+  const draftKeyRef = useRef(draftKey);
+  useLayoutEffect(() => { draftRef.current = draft; draftKeyRef.current = draftKey; }, [draft, draftKey]);
   useEffect(() => {
     if (!chat.recoveredAttachments.length) return;
     const restored = chat.recoveredAttachments.map(upload => ({ key: crypto.randomUUID(), preview: upload.mime.startsWith('image/') ? upload.url : undefined, name: upload.name, mime: upload.mime, upload }));
-    setAttachments(current => [...current, ...restored].slice(0, MAX_ATTACHMENTS));
+    updateAttachments(draftKey, current => [...current, ...restored].slice(0, MAX_ATTACHMENTS));
   }, [chat.recoveredAttachments]);
   useEffect(() => {
     revisionRef.current = revision;
-    pendingPreviewRevokesRef.current.push(...attachmentRef.current.flatMap(attachment => attachment.preview ? [attachment.preview] : []));
-    attachmentRef.current = []; setAttachments([]);
     if (!document.querySelector(OPEN_DIALOG_SELECTOR)) input.current?.focus({ preventScroll: true });
   }, [revision]);
   useEffect(() => () => {
-    recognitionRef.current?.stop();
-    [...attachmentRef.current.flatMap(attachment => attachment.preview ? [attachment.preview] : []), ...pendingPreviewRevokesRef.current, ...submittedPreviewRevokesRef.current.keys()].forEach(preview => URL.revokeObjectURL(preview));
+    [...[...attachmentDraftsRef.current.values()].flatMap(items => items.flatMap(attachment => attachment.preview ? [attachment.preview] : [])), ...pendingPreviewRevokesRef.current, ...submittedPreviewRevokesRef.current.keys()].forEach(preview => URL.revokeObjectURL(preview));
     submittedPreviewRevokesRef.current.clear();
   }, []);
   function resizeInput() { if (input.current) { input.current.style.height = 'auto'; input.current.style.height = Math.min(input.current.scrollHeight, MAX_DRAFT_HEIGHT) + 'px'; } }
@@ -96,10 +95,11 @@ export function Composer({ chat, onBrowser, draft, setDraft, revision, notify, t
     document.fonts.addEventListener('loadingdone', resizeInput);
     return () => { observer.disconnect(); document.fonts.removeEventListener('loadingdone', resizeInput); };
   }, [isExpanded]);
-  const hasUploadPending = attachments.some(attachment => !attachment.upload && !attachment.hasError);
+  const hasIncompleteUpload = attachments.some(attachment => !attachment.upload);
+  const hasFailedUpload = attachments.some(attachment => attachment.hasError);
   const hasInput = draft.length > 0 || attachments.length > 0;
   const hasDraftContent = draft.trim().length > 0 || attachments.some(attachment => attachment.upload);
-  const canSubmit = chat.isReady && !chat.authError && !chat.isOpening && !modelSelection.isUpdating && (!!chat.sessionId || !!modelSelection.current) && !hasUploadPending && hasDraftContent;
+  const canSubmit = chat.isReady && !chat.authError && !chat.isOpening && !modelSelection.isUpdating && (!!chat.sessionId || !!modelSelection.current) && !hasIncompleteUpload && hasDraftContent;
   const shouldQueue = chat.isRunning || chat.queuedMessages.length > 0;
   const submitLabel = shouldQueue ? chat.isRunning && followUpBehavior === 'steer' ? 'Steer message' : 'Queue message' : chat.isSending ? 'Starting response' : 'Send message';
   function flushPreviewRevokes() { pendingPreviewRevokesRef.current.splice(0).forEach(preview => URL.revokeObjectURL(preview)); }
@@ -128,26 +128,29 @@ export function Composer({ chat, onBrowser, draft, setDraft, revision, notify, t
   }
 
   async function addFiles(files: File[]) {
-    const remaining = MAX_ATTACHMENTS - attachmentRef.current.length;
+    const remaining = MAX_ATTACHMENTS - (attachmentDraftsRef.current.get(draftKey)?.length ?? 0);
     if (files.length > remaining) notify(`You can attach up to ${MAX_ATTACHMENTS} files.`, 'error');
-    const generation = revisionRef.current;
-    for (const file of files.slice(0, remaining)) {
-      const key = crypto.randomUUID(); const isPreviewableImage = /^image\/(jpeg|png|gif|webp)$/.test(file.type);
-      const preview = isPreviewableImage ? URL.createObjectURL(file) : undefined;
-      const slot = { key, preview, name: file.webkitRelativePath || file.name, mime: file.type || 'application/octet-stream' };
-      attachmentRef.current = [...attachmentRef.current, slot]; setAttachments(attachmentRef.current);
+    const batch = files.slice(0, remaining).map(file => {
+      const isPreviewableImage = /^image\/(jpeg|png|gif|webp)$/.test(file.type);
+      const slot = {
+        key: crypto.randomUUID(),
+        preview: isPreviewableImage ? URL.createObjectURL(file) : undefined,
+        name: file.webkitRelativePath || file.name,
+        mime: file.type || 'application/octet-stream',
+      };
+      return { file, slot, isPreviewableImage };
+    });
+    if (!batch.length) return;
+    updateAttachments(draftKey, current => [...current, ...batch.map(({ slot }) => slot)]);
+    for (const { file, slot, isPreviewableImage } of batch) {
+      if (!attachmentDraftsRef.current.get(draftKey)?.some(attachment => attachment.key === slot.key)) continue;
       try {
         const prepared = isPreviewableImage ? await resizeImage(file) : file;
         const uploadFile = slot.name === prepared.name ? prepared : new File([prepared], slot.name, { type: prepared.type, lastModified: prepared.lastModified });
         const upload = await chat.upload(uploadFile);
-        if (generation !== revisionRef.current) { if (preview) URL.revokeObjectURL(preview); continue; }
-        attachmentRef.current = attachmentRef.current.map(attachment => attachment.key === key ? { ...attachment, upload, mime: upload.mime } : attachment);
-        setAttachments(attachmentRef.current);
+        updateAttachments(draftKey, current => current.map(attachment => attachment.key === slot.key ? { ...attachment, upload, mime: upload.mime } : attachment));
       } catch {
-        if (generation === revisionRef.current) {
-          attachmentRef.current = attachmentRef.current.map(attachment => attachment.key === key ? { ...attachment, hasError: true } : attachment);
-          setAttachments(attachmentRef.current);
-        }
+        updateAttachments(draftKey, current => current.map(attachment => attachment.key === slot.key ? { ...attachment, hasError: true } : attachment));
       }
     }
   }
@@ -166,37 +169,21 @@ export function Composer({ chat, onBrowser, draft, setDraft, revision, notify, t
     requestAnimationFrame(() => { area?.focus({ preventScroll: true }); area?.setSelectionRange(cursor, cursor); });
   }
 
-  function toggleDictation() {
-    if (isDictating) { recognitionRef.current?.stop(); return; }
-    if (!speechRecognition) return;
-    const recognition = new speechRecognition();
-    recognition.continuous = true; recognition.interimResults = false; recognition.lang = document.documentElement.lang || navigator.language;
-    recognition.onresult = event => {
-      const transcript = Array.from(event.results).slice(event.resultIndex).map(result => result[0]?.transcript ?? '').join(' ').trim();
-      if (!transcript) return;
-      const next = `${draftRef.current}${draftRef.current && !/\s$/.test(draftRef.current) ? ' ' : ''}${transcript}`;
-      draftRef.current = next; setDraft(next);
-    };
-    recognition.onerror = () => { setDictating(false); notify('Dictation is unavailable. Check microphone access.', 'error'); };
-    recognition.onend = () => { recognitionRef.current = undefined; setDictating(false); };
-    recognitionRef.current = recognition; setDictating(true);
-    try { recognition.start(); } catch { recognitionRef.current = undefined; setDictating(false); notify('Dictation could not start.', 'error'); }
-  }
-
   async function submit() {
     if (!canSubmit) return;
     const sentDraft = draftRef.current; const sentRevision = revisionRef.current;
-    const sentAttachments = attachmentRef.current;
+    const sentAttachments = attachmentDraftsRef.current.get(draftKey) ?? [];
     const uploads = sentAttachments.flatMap(attachment => attachment.upload ? [attachment.upload] : []);
+    if (uploads.length !== sentAttachments.length) return;
     sentAttachments.forEach(attachment => { if (attachment.preview) submittedPreviewRevokesRef.current.set(attachment.preview, { canRevoke: false, hasUnmounted: false }); });
     draftRef.current = ''; setDraft('');
-    attachmentRef.current = []; setAttachments([]);
+    updateAttachments(draftKey, () => []);
     input.current?.blur();
     const accepted = shouldQueue ? await chat.queue(sentDraft, uploads, chat.isRunning && followUpBehavior === 'steer') : await chat.send(sentDraft, uploads, modelSelection.current, runOptions);
-    const shouldRestore = !accepted && sentRevision === revisionRef.current;
+    const shouldRestore = !accepted && sentRevision === revisionRef.current && draftKeyRef.current === draftKey;
     if (shouldRestore) {
       sentAttachments.forEach(attachment => { if (attachment.preview) submittedPreviewRevokesRef.current.delete(attachment.preview); });
-      attachmentRef.current = [...sentAttachments, ...attachmentRef.current].slice(0, MAX_ATTACHMENTS); setAttachments(attachmentRef.current);
+      updateAttachments(draftKey, current => [...sentAttachments, ...current].slice(0, MAX_ATTACHMENTS));
       if (sentDraft) {
         const restoredDraft = draftRef.current ? sentDraft + '\n\n' + draftRef.current : sentDraft;
         draftRef.current = restoredDraft; setDraft(restoredDraft);
@@ -204,10 +191,6 @@ export function Composer({ chat, onBrowser, draft, setDraft, revision, notify, t
       return;
     }
     allowSubmittedPreviewRevokes(sentAttachments);
-    if (sentRevision !== revisionRef.current) return;
-    const sentKeys = new Set(sentAttachments.map(attachment => attachment.key));
-    attachmentRef.current = attachmentRef.current.filter(attachment => !sentKeys.has(attachment.key));
-    setAttachments(attachmentRef.current);
   }
 
   return <footer ref={footerRef} id="composer" {...stylex.props(styles.footer, isExpanded && styles.expandedFooter)} onFocusCapture={() => setFocus(true)} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocus(false); }}>
@@ -218,10 +201,11 @@ export function Composer({ chat, onBrowser, draft, setDraft, revision, notify, t
     <form {...stylex.props(styles.composer, ui.glass, isExpanded && styles.expandedComposer)} onSubmit={event => { event.preventDefault(); void submit(); }} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); void addFiles([...event.dataTransfer.files]); }}>
       <AnimatePresence initial={false} onExitComplete={flushPreviewRevokes}>
         {attachments.length > 0 && <motion.div key="attachments" {...stylex.props(styles.attachments)} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 82 }} exit={{ opacity: 0, height: 0 }} transition={{ duration: .18 }}>
-          <AnimatePresence initial={false} onExitComplete={flushPreviewRevokes}>{attachments.map(attachment => <AttachmentItem key={attachment.key} attachment={attachment} onPreviewUnmount={markSubmittedPreviewUnmounted} onRemove={() => { if (attachment.preview) pendingPreviewRevokesRef.current.push(attachment.preview); attachmentRef.current = attachmentRef.current.filter(item => item.key !== attachment.key); setAttachments(attachmentRef.current); }} />)}</AnimatePresence>
+          <AnimatePresence initial={false} onExitComplete={flushPreviewRevokes}>{attachments.map(attachment => <AttachmentItem key={attachment.key} attachment={attachment} onPreviewUnmount={markSubmittedPreviewUnmounted} onRemove={() => { if (attachment.preview) pendingPreviewRevokesRef.current.push(attachment.preview); updateAttachments(draftKey, current => current.filter(item => item.key !== attachment.key)); }} />)}</AnimatePresence>
         </motion.div>}
       </AnimatePresence>
-      <div {...stylex.props(styles.inputActions)}><IconButton label="Add to message" aria-haspopup="dialog" style={{ width: 36, height: 36 }} disabled={!chat.isReady || chat.isOpening || !!chat.authError} onClick={() => setAddingContext(true)}><Plus size={24} strokeWidth={ICON_STROKE} /></IconButton>{speechRecognition && <IconButton label={isDictating ? 'Stop dictation' : 'Dictate'} aria-pressed={isDictating} style={{ width: 36, height: 36 }} disabled={!chat.isReady || chat.isOpening || !!chat.authError} onClick={toggleDictation}><Mic size={21} strokeWidth={ICON_STROKE} /></IconButton>}</div>
+      {hasFailedUpload && <p role="status" {...stylex.props(styles.uploadWarning)}>Remove failed attachments before sending.</p>}
+      <div {...stylex.props(styles.inputActions)}><IconButton label="Add to message" aria-haspopup="dialog" style={{ width: 36, height: 36 }} disabled={!chat.isReady || chat.isOpening || !!chat.authError} onClick={() => setAddingContext(true)}><Plus size={24} strokeWidth={ICON_STROKE} /></IconButton></div>
       <textarea ref={input} id="draft" aria-label="Message" placeholder={chat.authError ? 'Connect in Settings' : chat.isRunning ? 'Follow up' : 'Message'} rows={1} value={draft} disabled={!chat.isReady || chat.isOpening || !!chat.authError} {...stylex.props(styles.input, isExpanded && styles.expandedInput)} onChange={event => { draftRef.current = event.target.value; setDraft(event.target.value); }} onPaste={event => { const files = [...event.clipboardData.files]; if (files.length) { event.preventDefault(); void addFiles(files); } }} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) { event.preventDefault(); void submit(); } }} />
       <div {...stylex.props(styles.submitActions)}>{chat.isRunning && !hasInput
         ? <motion.button key="stop" type="button" aria-label={chat.isStopping ? 'Stopping response' : 'Stop response'} title="Stop response" disabled={chat.isStopping} aria-busy={chat.isStopping} whileTap={shouldReduceMotion ? undefined : { scale: .88 }} {...stylex.props(styles.stop)} onPointerDown={event => { isTouchSubmissionRef.current = false; if (event.pointerType === 'touch') event.preventDefault(); }} onClick={event => { if (event.detail === 0 || !isTouchSubmissionRef.current) void chat.abort(); }}><Square size={13} fill="currentColor" /></motion.button>
@@ -275,5 +259,6 @@ const styles = stylex.create({
   fileAttachment: { display: 'flex', width: '100%', height: '100%', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, padding: 6, borderRadius: 14, backgroundColor: tokens.surface, color: tokens.muted, borderWidth: 1, borderStyle: 'solid', borderColor: tokens.border },
   fileName: { width: '100%', overflow: 'hidden', color: tokens.text, fontSize: '.625rem', lineHeight: 1.2, textAlign: 'center', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   remove: { position: 'absolute', right: -4, top: -4, width: 28, height: 28, borderRadius: '50%', color: tokens.canvas, backgroundColor: tokens.text, borderWidth: 2, borderStyle: 'solid', borderColor: tokens.surface, display: 'flex', alignItems: 'center', justifyContent: 'center' },
+  uploadWarning: { order: -1, gridColumn: '1 / -1', margin: '0 10px 4px', color: tokens.danger, fontSize: '.8125rem', overflowWrap: 'anywhere' },
   uploadState: { position: 'absolute', left: 0, bottom: 0, width: '100%', borderRadius: '0 0 14px 14px', padding: 5, backgroundColor: 'rgb(0 0 0 / .6)', color: tokens.mediaWhite, fontSize: '0.625rem', textAlign: 'center' },
 });

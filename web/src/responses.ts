@@ -169,6 +169,7 @@ export function parseMessagesResponse(value: unknown) {
   return {
     sessionId: text(item.sessionId),
     messages: array(item.messages).map(parseChatMessage),
+    hasOlder: item.hasOlder === undefined ? false : boolean(item.hasOlder),
     offset: position(item.offset),
     nextSeq: position(item.nextSeq),
     running: boolean(item.running),

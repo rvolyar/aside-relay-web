@@ -139,6 +139,7 @@ export type UseChat = {
   searchQuery: string
   sessions: ChatSession[]
   messages: ChatMessage[]
+  olderMessageState?: "ready" | "loading" | "error"
   liveAssistant?: LiveAssistant
   hasMore: boolean
   total: number
@@ -149,6 +150,7 @@ export type UseChat = {
   request: (path: string, init?: RequestInit) => Promise<Response>
   refreshSessions: () => Promise<void>
   refreshMessages: () => Promise<boolean>
+  loadOlderMessages: (beforePrepend?: () => void) => Promise<void>
   loadMore: () => Promise<void>
   openSession: (sessionId: string) => Promise<boolean>
   newChat: () => void

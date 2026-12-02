@@ -7,7 +7,7 @@ import { usePresence } from 'motion/react';
 import { IconButton, ICON_STROKE, resolveDialogReturnFocus } from './ui';
 import { tokens } from './tokens.stylex';
 
-export function Dialog({ title, description, back, children, onClose, initialFocus }: { title: string; description?: string; back?: { label: string; onClick: () => void }; children: ReactNode; onClose: () => void; initialFocus?: BaseDialog.Popup.Props['initialFocus'] }) {
+export function Dialog({ title, description, back, children, onClose, initialFocus, disablePointerDismissal }: { title: string; description?: string; back?: { label: string; onClick: () => void }; children: ReactNode; onClose: () => void; initialFocus?: BaseDialog.Popup.Props['initialFocus']; disablePointerDismissal?: boolean }) {
   const [isPresent, safeToRemove] = usePresence();
   const [portalContainer, setPortalContainer] = useState<HTMLElement>();
   const [returnFocus] = useState(() => document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -36,7 +36,7 @@ export function Dialog({ title, description, back, children, onClose, initialFoc
   }, [portalContainer]);
 
   if (!portalContainer) return undefined;
-  return <BaseDialog.Root open={isPresent} onOpenChange={isOpen => { if (!isOpen && isPresent) onClose(); }} onOpenChangeComplete={isOpen => { if (!isOpen) safeToRemove?.(); }}>
+  return <BaseDialog.Root open={isPresent} disablePointerDismissal={disablePointerDismissal} onOpenChange={isOpen => { if (!isOpen && isPresent) onClose(); }} onOpenChangeComplete={isOpen => { if (!isOpen) safeToRemove?.(); }}>
     <BaseDialog.Portal container={portalContainer}>
       <BaseDialog.Backdrop data-app-dialog-backdrop="" {...stylex.props(styles.backdrop)} />
       <BaseDialog.Viewport ref={viewportRef} {...stylex.props(styles.viewport)}>

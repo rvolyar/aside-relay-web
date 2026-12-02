@@ -531,11 +531,13 @@ async def api_delete_session(session_id: str):
 
 
 @app.get("/api/sessions/{session_id}/messages", dependencies=[Auth])
-async def api_messages(session_id: str, tail: int = Query(400, ge=1, le=5000)):
-    msgs, offset = sessions.read_messages(session_id, tail=tail)
+async def api_messages(session_id: str, tail: int = Query(400, ge=1, le=5000),
+                       before: int | None = Query(None, ge=0)):
+    msgs, offset = await asyncio.to_thread(sessions.read_messages, session_id, tail=tail + 1, before=before)
     return {
         "sessionId": session_id,
-        "messages": msgs,
+        "messages": msgs[-tail:],
+        "hasOlder": len(msgs) > tail,
         "offset": offset,
         "nextSeq": (msgs[-1]["seq"] + 1) if msgs else 0,
         "running": await _is_running(session_id),

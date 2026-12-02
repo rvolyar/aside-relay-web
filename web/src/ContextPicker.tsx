@@ -3,9 +3,9 @@ import { formatBytes } from './format';
 import type { UseChat } from './types';
 import { useEffect, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
-import { ArrowLeft, File, Folder, FolderOpen, Globe2, ImagePlus, Search, Sparkles } from 'lucide-react';
+import { ArrowLeft, File, Folder, FolderOpen, Globe2, ImagePlus, Search, Sparkles, X } from 'lucide-react';
 import { Button } from './Button';
-import { Sheet, ICON_STROKE } from './ui';
+import { IconButton, Sheet, ICON_STROKE } from './ui';
 import { tokens } from './tokens.stylex';
 
 export type ContextReference = { kind: 'tab' | 'file' | 'folder' | 'skill'; label: string; value: string };
@@ -95,13 +95,14 @@ export function ContextPicker({ request, sessionId, skills = [], onSelect, onCho
   }
 
   return <Sheet title="Add to message" onClose={onClose} isWide>
-    <div {...stylex.props(styles.header)}>
+    <header {...stylex.props(styles.header)}>
       <div {...stylex.props(styles.titleRow)}>{activeLocation && <button type="button" aria-label="Back" {...stylex.props(styles.iconButton)} onClick={() => {
         if (!activeLocation.path) { openLocation(); return; }
         openLocation({ ...activeLocation, path: activeLocation.path.split('/').slice(0, -1).join('/') });
-      }}><ArrowLeft size={20} strokeWidth={ICON_STROKE} /></button>}<div><h2 {...stylex.props(styles.title)}>{activeLocation ? activeLocation.root.name : 'Add to message'}</h2>{activeLocation?.path && <p {...stylex.props(styles.path)}>{activeLocation.path}</p>}</div></div>
-      <div {...stylex.props(styles.actions)}><Button size="compact" onClick={() => { onChooseFiles(); onClose(); }}><ImagePlus size={17} />Upload files</Button><Button size="compact" onClick={() => { onChooseFolder(); onClose(); }}><FolderOpen size={17} />Upload folder</Button></div>
-    </div>
+      }}><ArrowLeft size={20} strokeWidth={ICON_STROKE} /></button>}<div {...stylex.props(styles.titleText)}><h2 {...stylex.props(styles.title)}>{activeLocation ? activeLocation.root.name : 'Add to message'}</h2>{activeLocation?.path && <p {...stylex.props(styles.path)}>{activeLocation.path}</p>}</div></div>
+      <IconButton label="Close" onClick={onClose}><X size={22} strokeWidth={ICON_STROKE} aria-hidden="true" /></IconButton>
+    </header>
+    <div {...stylex.props(styles.actions)}><Button size="compact" onClick={() => { onChooseFiles(); onClose(); }}><ImagePlus size={17} />Upload files</Button><Button size="compact" onClick={() => { onChooseFolder(); onClose(); }}><FolderOpen size={17} />Upload folder</Button></div>
     <label {...stylex.props(styles.search)}><Search size={18} strokeWidth={ICON_STROKE} aria-hidden="true" /><span {...stylex.props(styles.srOnly)}>Search context</span><input autoFocus value={query} placeholder="Search tabs, files, and skills" {...stylex.props(styles.searchInput)} onChange={event => setQuery(event.target.value)} /></label>
     {error && <p role="status" {...stylex.props(styles.error)}>{error}</p>}
     <div {...stylex.props(styles.list)}>
@@ -141,11 +142,12 @@ function parseSkills(value: unknown) {
 
 
 const styles = stylex.create({
-  header: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14 },
+  header: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 8 },
   titleRow: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 },
-  title: { margin: 0, fontSize: '1.125rem', lineHeight: 1.3, color: tokens.text },
+  titleText: { minWidth: 0 },
+  title: { margin: 0, fontSize: '1.125rem', lineHeight: 1.3, color: tokens.text, overflowWrap: 'anywhere' },
   path: { margin: '2px 0 0', maxWidth: 320, color: tokens.muted, fontSize: '.75rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-  actions: { display: 'flex', alignItems: 'center', gap: 6 },
+  actions: { display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
   iconButton: { display: 'grid', placeItems: 'center', width: 40, height: 40, flexShrink: 0, borderWidth: 0, borderRadius: '50%', color: tokens.text, backgroundColor: 'transparent' },
   search: { display: 'flex', alignItems: 'center', gap: 8, minHeight: 44, padding: '0 12px', borderWidth: 1, borderStyle: 'solid', borderColor: tokens.border, borderRadius: 14, backgroundColor: tokens.surface, color: tokens.muted },
   searchInput: { width: '100%', minWidth: 0, borderWidth: 0, padding: 0, backgroundColor: 'transparent', color: tokens.text, fontSize: '.9375rem' },

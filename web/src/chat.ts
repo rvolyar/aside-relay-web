@@ -34,6 +34,7 @@ const LAST_SESSION_MODE_KEY = "lastSessionMode"
 const TOKEN_KEY = "token"
 const PAGE_SIZE = 30
 const MESSAGE_TAIL = 400
+const HISTORY_PAGE_SIZE = 400
 const RUN_POLL_INTERVAL_MS = 6_000
 const SESSION_REFRESH_INTERVAL_MS = 5_000
 const QUEUE_REFRESH_INTERVAL_MS = 1_500
@@ -226,6 +227,7 @@ export const useChat = (): UseChat => {
   const [searchQuery, setSearchQueryState] = useState("")
   const [sessions, setSessions] = useState<ChatSession[]>([])
   const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [olderMessageState, setOlderMessageState] = useState<UseChat["olderMessageState"]>()
   const [liveAssistant, setLiveAssistant] = useState<LiveAssistant>()
   const [cursor, setCursor] = useState<string>()
   const [total, setTotal] = useState(0)
@@ -254,6 +256,7 @@ export const useChat = (): UseChat => {
   const pendingRequestsRef = useRef(new Map<string, PendingRequest>())
   const recoveringRequestIdsRef = useRef(new Set<string>())
   const messagesRef = useRef<ChatMessage[]>([])
+  const olderMessageRequestRef = useRef<AbortController | undefined>(undefined)
   const liveAssistantRef = useRef<ActiveLiveAssistant | undefined>(undefined)
   const activeRunIdsRef = useRef(new Map<string, string>())
   const retiredStreamIdsRef = useRef(new Set<string>())
@@ -422,8 +425,14 @@ export const useChat = (): UseChat => {
     [sendSocket],
   )
 
+  const resetMessageHistory = useCallback(() => {
+    olderMessageRequestRef.current?.abort()
+    olderMessageRequestRef.current = undefined
+    setOlderMessageState(undefined)
+  }, [])
+
   const fetchMessages = useCallback(
-    async (selectedSessionId: string, generation: number) => {
+    async (selectedSessionId: string, generation: number, discardHistory = false) => {
       const result = await api(
         `/api/sessions/${encodeURIComponent(selectedSessionId)}/messages?tail=${MESSAGE_TAIL}`, parseMessagesResponse,
       )
@@ -434,10 +443,16 @@ export const useChat = (): UseChat => {
       ) {
         return false
       }
+      if (discardHistory) resetMessageHistory()
+      const firstMessage = result.messages[0]
+      const olderMessages = firstMessage && !discardHistory
+        ? messagesRef.current.filter((message) => message.seq < firstMessage.seq)
+        : []
       const newerMessages = messagesRef.current.filter((message) => message.seq >= result.nextSeq)
-      const nextMessages = newerMessages.length > 0
-        ? [...result.messages, ...newerMessages].sort((left, right) => left.seq - right.seq)
-        : result.messages
+      const nextMessages = [...olderMessages, ...result.messages, ...newerMessages]
+      if (!olderMessages.length) {
+        setOlderMessageState((current) => current === "loading" ? current : result.hasOlder ? "ready" : undefined)
+      }
       messagesRef.current = nextMessages
       setMessages(nextMessages)
       reconcileLiveAssistant(nextMessages)
@@ -461,8 +476,38 @@ export const useChat = (): UseChat => {
       subscribe(selectedSessionId)
       return nextMessages.length > 0 || result.running
     },
-    [api, reconcileLiveAssistant, subscribe],
+    [api, reconcileLiveAssistant, resetMessageHistory, subscribe],
   )
+
+  const loadOlderMessages = useCallback(async (beforePrepend?: () => void) => {
+    const id = sessionIdRef.current
+    const before = messagesRef.current[0]?.seq
+    if (!id || before === undefined || !olderMessageState || olderMessageRequestRef.current) return
+    const controller = new AbortController()
+    const generation = openGenerationRef.current
+    olderMessageRequestRef.current = controller
+    setOlderMessageState("loading")
+    try {
+      const page = await api(
+        `/api/sessions/${encodeURIComponent(id)}/messages?tail=${HISTORY_PAGE_SIZE}&before=${before}`,
+        parseMessagesResponse, { cache: "no-store", signal: controller.signal },
+      )
+      if (controller.signal.aborted || generation !== openGenerationRef.current) return
+      const earliest = messagesRef.current[0]?.seq ?? before
+      const prefix = page.messages.filter((message) => message.seq < earliest)
+      if (prefix.length) {
+        beforePrepend?.()
+        const nextMessages = [...prefix, ...messagesRef.current]
+        messagesRef.current = nextMessages
+        setMessages(nextMessages)
+      }
+      setOlderMessageState(page.hasOlder && prefix.length ? "ready" : undefined)
+    } catch {
+      if (!controller.signal.aborted) setOlderMessageState("error")
+    } finally {
+      if (olderMessageRequestRef.current === controller) olderMessageRequestRef.current = undefined
+    }
+  }, [api, olderMessageState])
 
   const loadSessionPage = useCallback(
     async (mode: "reset" | "refresh" | "more", signal?: AbortSignal) => {
@@ -550,6 +595,7 @@ export const useChat = (): UseChat => {
       setSessionId(selectedSessionId)
       messagesRef.current = []
       setMessages([])
+      resetMessageHistory()
       setPendingPrompt(undefined)
       pendingPromptRef.current = undefined
       setPendingAttachments([])
@@ -588,13 +634,13 @@ export const useChat = (): UseChat => {
         }
       }
     },
-    [cancelPendingRequests, fetchMessages, pushToast, releaseQueueEdit, retireLiveAssistant, sendSocket],
+    [cancelPendingRequests, fetchMessages, pushToast, releaseQueueEdit, resetMessageHistory, retireLiveAssistant, sendSocket],
   )
 
   const refreshMessages = useCallback(async () => {
     const id = sessionIdRef.current
     if (!id) return false
-    return await fetchMessages(id, openGenerationRef.current)
+    return await fetchMessages(id, openGenerationRef.current, true)
   }, [fetchMessages])
 
   useEffect(() => {
@@ -657,6 +703,7 @@ export const useChat = (): UseChat => {
     setQueueState(undefined)
     messagesRef.current = []
     setMessages([])
+    resetMessageHistory()
     setPendingPrompt(undefined)
     pendingPromptRef.current = undefined
     setPendingAttachments([])
@@ -666,7 +713,7 @@ export const useChat = (): UseChat => {
     offsetRef.current = 0
     storeSessionSelection()
     if (location.pathname !== "/") history.pushState({}, "", "/")
-  }, [cancelPendingRequests, releaseQueueEdit, retireLiveAssistant, sendSocket])
+  }, [cancelPendingRequests, releaseQueueEdit, resetMessageHistory, retireLiveAssistant, sendSocket])
 
   const settlePendingRequest = useCallback(
     (requestId: string, accepted: boolean, error?: string) => {
@@ -1551,6 +1598,8 @@ export const useChat = (): UseChat => {
     void boot()
     return () => {
       isUnmountedRef.current = true
+      olderMessageRequestRef.current?.abort()
+      olderMessageRequestRef.current = undefined
       queueRequestRef.current?.abort()
       window.clearTimeout(reconnectTimerRef.current)
       const socket = socketRef.current
@@ -1573,10 +1622,10 @@ export const useChat = (): UseChat => {
     const handlePopState = () => {
       const routeSessionId = getRouteSessionId()
       if (routeSessionId) {
-        void openSession(routeSessionId)
+        if (routeSessionId !== sessionIdRef.current) void openSession(routeSessionId)
         return
       }
-      if (location.pathname !== "/") return
+      if (location.pathname !== "/" || !sessionIdRef.current) return
       releaseQueueEdit()
       cancelPendingRequests()
       const previousSessionId = sessionIdRef.current
@@ -1587,6 +1636,7 @@ export const useChat = (): UseChat => {
       setSessionId(undefined)
       messagesRef.current = []
       setMessages([])
+      resetMessageHistory()
       setPendingPrompt(undefined)
       pendingPromptRef.current = undefined
       setPendingAttachments([])
@@ -1598,7 +1648,7 @@ export const useChat = (): UseChat => {
     }
     window.addEventListener("popstate", handlePopState)
     return () => window.removeEventListener("popstate", handlePopState)
-  }, [cancelPendingRequests, openSession, releaseQueueEdit, retireLiveAssistant, sendSocket])
+  }, [cancelPendingRequests, openSession, releaseQueueEdit, resetMessageHistory, retireLiveAssistant, sendSocket])
 
   useEffect(() => {
     const poll = window.setInterval(() => {
@@ -1681,6 +1731,7 @@ export const useChat = (): UseChat => {
     searchQuery,
     sessions,
     messages,
+    olderMessageState,
     liveAssistant,
     hasMore: Boolean(cursor),
     total,
@@ -1691,6 +1742,7 @@ export const useChat = (): UseChat => {
     request,
     refreshSessions,
     refreshMessages,
+    loadOlderMessages,
     loadMore,
     openSession,
     newChat,

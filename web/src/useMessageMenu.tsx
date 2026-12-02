@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, MouseEvent as ReactMouseEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
 import * as stylex from '@stylexjs/stylex';
 import { CornerUpRight, Copy, GitBranch, MessageCircleQuestion, MessageSquarePlus, Pencil, TextSelect } from 'lucide-react';
 import type { UseChat } from './types';
@@ -40,11 +41,13 @@ export function useMessageMenu({ textForMessage, notify, ...options }: MessageMe
     pressRef.current = undefined;
   }
 
+  function hideMenu() { if (menuRef.current) menuRef.current.hidden = true; }
+
   useEffect(() => {
     const close = (event: Event) => {
       if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
       if (event.type === 'pointerdown' && event.target instanceof Node && !selectedRef.current?.article.contains(event.target)) setSelectableId(undefined);
-      cancelPress(); menuRef.current?.hidePopover();
+      cancelPress(); hideMenu();
     };
     window.addEventListener('pointerdown', close, true);
     window.addEventListener('wheel', close, { passive: true });
@@ -86,7 +89,7 @@ export function useMessageMenu({ textForMessage, notify, ...options }: MessageMe
     const bottom = top + (viewport?.height ?? innerHeight) - MENU_MARGIN * 2;
     menu.style.left = left + 'px'; menu.style.top = top + 'px';
     menu.style.maxHeight = Math.max(0, bottom - top) + 'px';
-    menu.showPopover();
+    menu.hidden = false;
     const box = menu.getBoundingClientRect();
     menu.style.left = Math.max(left, Math.min(x - box.width / 2, right - box.width)) + 'px';
     menu.style.top = Math.max(top, Math.min(y - box.height - MENU_MARGIN < top ? y + MENU_MARGIN : y - box.height - MENU_MARGIN, bottom - box.height)) + 'px';
@@ -135,18 +138,18 @@ export function useMessageMenu({ textForMessage, notify, ...options }: MessageMe
     },
   };
 
-  const menu = <div ref={menuRef} popover="manual" role="menu" aria-label="Message options" className={[stylex.props(styles.menu).className, 'message-menu'].join(' ')} onKeyDown={event => {
+  const menu = createPortal(<div ref={menuRef} hidden data-message-menu="" role="menu" aria-label="Message options" {...stylex.props(styles.menu)} onKeyDown={event => {
     const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button')];
     const current = buttons.findIndex(button => button === document.activeElement);
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); buttons[(current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus(); }
     if (event.key === 'Home' || event.key === 'End') { event.preventDefault(); buttons[event.key === 'Home' ? 0 : buttons.length - 1]?.focus(); }
-    if (event.key === 'Tab') { event.currentTarget.hidePopover(); selectedRef.current?.article.focus({ preventScroll: true }); }
-    if (event.key === 'Escape') { event.preventDefault(); event.currentTarget.hidePopover(); selectedRef.current?.article.focus({ preventScroll: true }); }
+    if (event.key === 'Tab') { hideMenu(); selectedRef.current?.article.focus({ preventScroll: true }); }
+    if (event.key === 'Escape') { event.preventDefault(); hideMenu(); selectedRef.current?.article.focus({ preventScroll: true }); }
   }}>
     <button type="button" role="menuitem" {...stylex.props(styles.item)} onClick={async () => {
       const selected = selectedRef.current;
       if (!selected) return;
-      menuRef.current?.hidePopover();
+      hideMenu();
       selected.article.focus({ preventScroll: true });
       try { await navigator.clipboard.writeText(selected.text); notify('Copied to clipboard', 'success'); }
       catch { notify('Could not copy. Select the text to copy it.', 'error'); }
@@ -154,38 +157,38 @@ export function useMessageMenu({ textForMessage, notify, ...options }: MessageMe
     {selectedMessage?.role === 'user' && (selectedMessage.nativeId || selectedMessage.seq !== undefined) && options.request && options.sessionId && <button type="button" role="menuitem" {...stylex.props(styles.item)} onClick={() => {
       const selected = selectedRef.current;
       if (!selected) return;
-      menuRef.current?.hidePopover(); setEditText(selected.text); setEditTarget(selected);
+      hideMenu(); setEditText(selected.text); setEditTarget(selected);
     }}><Pencil size={20} strokeWidth={ICON_STROKE} aria-hidden="true" />Edit message</button>}
     {selectedMessage?.role === 'assistant' && (selectedMessage.nativeId || selectedMessage.seq !== undefined) && options.request && options.sessionId && <button type="button" role="menuitem" {...stylex.props(styles.item)} onClick={() => { void branchMessage(); }}><GitBranch size={20} strokeWidth={ICON_STROKE} aria-hidden="true" />Branch conversation</button>}
     {selectedMessage?.role === 'assistant' && <button type="button" role="menuitem" {...stylex.props(styles.item)} onClick={() => {
       const selected = selectedRef.current; if (!selected) return;
-      const text = selectedText(selected); menuRef.current?.hidePopover();
+      const text = selectedText(selected); hideMenu();
       const messageId = selected.nativeId ?? selected.id;
       if (options.onComposeContext) options.onComposeContext({ messageId, text });
       else window.dispatchEvent(new CustomEvent('aside:add-comment', { detail: { sessionId: options.sessionId, messageId, text } }));
     }}><MessageSquarePlus size={20} strokeWidth={ICON_STROKE} aria-hidden="true" />Add to chat</button>}
     {selectedMessage?.role === 'assistant' && <button type="button" role="menuitem" {...stylex.props(styles.item)} onClick={() => {
       const selected = selectedRef.current; if (!selected) return;
-      const text = selectedText(selected); menuRef.current?.hidePopover();
+      const text = selectedText(selected); hideMenu();
       const messageId = selected.nativeId ?? selected.id;
       if (options.onAskSidechat) options.onAskSidechat({ messageId, text });
       else window.dispatchEvent(new CustomEvent('aside:ask-sidechat', { detail: { sessionId: options.sessionId, messageId, text } }));
     }}><MessageCircleQuestion size={20} strokeWidth={ICON_STROKE} aria-hidden="true" />Ask in side chat</button>}
     {(options.onNavigateTurns || selectedMessage?.turn !== undefined) && <button type="button" role="menuitem" {...stylex.props(styles.item)} onClick={() => {
       const selected = selectedRef.current; if (!selected) return;
-      menuRef.current?.hidePopover();
+      hideMenu();
       if (options.onNavigateTurns) options.onNavigateTurns();
       else { selected.article.scrollIntoView({ block: 'center', behavior: 'smooth' }); history.replaceState(history.state, '', location.pathname + location.search + '#turn-' + selected.turn); }
     }}><CornerUpRight size={20} strokeWidth={ICON_STROKE} aria-hidden="true" />{selectedMessage?.turn === undefined ? 'Jump to turn' : `Jump to turn ${selectedMessage.turn + 1}`}</button>}
     <button type="button" role="menuitem" {...stylex.props(styles.item)} onClick={() => {
       const selected = selectedRef.current;
       if (!selected) return;
-      menuRef.current?.hidePopover(); setSelectableId(selected.article.dataset.messageId);
+      hideMenu(); setSelectableId(selected.article.dataset.messageId);
       selected.article.focus({ preventScroll: true });
       const range = document.createRange(); range.selectNodeContents(selected.article);
       const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range);
     }}><TextSelect size={20} strokeWidth={ICON_STROKE} aria-hidden="true" />Select text</button>
-  </div>;
+  </div>, document.body);
   const overlay = editTarget && <Dialog title="Edit message" onClose={() => { setEditTarget(undefined); setSaving(false); }}>
     <DialogDescription>Editing this message updates the conversation from this point.</DialogDescription>
     <textarea autoFocus aria-label="Message" rows={6} value={editText} {...stylex.props(ui.field, styles.editor)} onChange={event => setEditText(event.target.value)} />
@@ -196,7 +199,7 @@ export function useMessageMenu({ textForMessage, notify, ...options }: MessageMe
   async function branchMessage() {
     const selected = selectedRef.current;
     if (!selected || !options.request || !options.sessionId) return;
-    menuRef.current?.hidePopover();
+    hideMenu();
     try {
       const response = await options.request('/api/native/sessions/' + encodeURIComponent(options.sessionId) + '/command', { method: 'POST', body: JSON.stringify(selected.nativeId ? { command: 'branch', messageId: selected.nativeId } : { command: 'branch', seq: selected.seq }) });
       const value = await response.json() as unknown;
@@ -236,7 +239,7 @@ function readSessionId(value: unknown) {
 }
 
 const styles = stylex.create({
-  menu: { position: 'fixed', inset: 'auto', margin: 0, width: 'min(240px, calc(100vw - 16px))', padding: 6, borderWidth: 1, borderStyle: 'solid', borderColor: tokens.border, borderRadius: 22, backgroundColor: tokens.surface, color: tokens.text, boxShadow: '0 8px 32px rgb(0 0 0 / .22)', overflowY: 'auto' },
+  menu: { position: 'fixed', zIndex: 19, inset: 'auto', margin: 0, width: 'min(240px, calc(100vw - 16px))', padding: 6, borderWidth: 1, borderStyle: 'solid', borderColor: tokens.border, borderRadius: 22, backgroundColor: tokens.surface, color: tokens.text, boxShadow: '0 8px 32px rgb(0 0 0 / .22)', overflowY: 'auto' },
   item: { display: 'flex', alignItems: 'center', gap: 14, width: '100%', minHeight: 48, padding: '0 14px', borderWidth: 0, borderRadius: 16, fontFamily: tokens.font, fontSize: '1rem', color: tokens.text, backgroundColor: { default: 'transparent', ':hover': tokens.hover }, textAlign: 'left' },
   editor: { width: '100%', minHeight: 132, resize: 'vertical', lineHeight: 1.5 },
 });

@@ -1,4 +1,5 @@
 """HTTP authentication, run lifecycle, queue errors, and request recovery."""
+import json
 import re
 import uuid
 from types import SimpleNamespace
@@ -62,6 +63,37 @@ class ApiTests(support.IsolatedBackendTest):
         cookie = response.headers['set-cookie'].lower()
         for attribute in ('httponly', 'secure', 'samesite=lax', 'path=/'):
             self.assertIn(attribute, cookie)
+
+    async def test_message_history_pages_have_exclusive_cursors_and_rewrite_sandbox_links(self):
+        url = f"/api/sessions/{support.SESSION_ID}/messages"
+        session_file = f"/Users/relay/.aside/u/0/sessions/2026-12-01_{support.SESSION_ID}/artifacts/clip.mp4"
+        content = f"[Clip](sandbox:{session_file}) ![Image](sandbox://{session_file})"
+        log = self.root / "messages.jsonl"
+        rows = [
+            {"role": "user", "content": "First", "timestamp": 1},
+            {"role": "assistant", "content": content, "timestamp": 2},
+            {"role": "turn-lifecycle", "timestamp": 3},
+            {"role": "user", "content": "Second", "timestamp": 4},
+            {"role": "assistant", "content": "Latest", "timestamp": 5},
+        ]
+        log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        with patch("server.sessions.session_dir", return_value=self.root), \
+                patch("server._is_running", new=AsyncMock(return_value=False)):
+            async with support.api_client() as client:
+                latest = (await client.get(url, params={"tail": 2})).json()
+                older = (await client.get(url, params={"tail": 2, "before": 3})).json()
+                empty = (await client.get(url, params={"tail": 2, "before": 0})).json()
+
+        self.assertEqual([m["seq"] for m in latest["messages"]], [3, 4])
+        self.assertTrue(latest["hasOlder"])
+        self.assertEqual(latest["nextSeq"], 5)
+        self.assertEqual(latest["offset"], log.stat().st_size)
+        self.assertEqual([m["seq"] for m in older["messages"]], [0, 1])
+        self.assertFalse(older["hasOlder"])
+        link = f"/api/sessions/{support.SESSION_ID}/file/artifacts/clip.mp4"
+        self.assertEqual(older["messages"][1]["blocks"][0]["text"], f"[Clip]({link}) ![Image]({link})")
+        self.assertEqual(empty["messages"], [])
+        self.assertFalse(empty["hasOlder"])
 
     async def test_new_run_forwards_options_and_returns_acceptance_without_waiting_for_answer(self):
         run = SimpleNamespace(session_id=support.SESSION_ID, stream_id="run-1", running=True)

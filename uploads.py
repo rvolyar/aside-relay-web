@@ -180,7 +180,7 @@ def metadata(fid: str, name: str | None = None) -> dict | None:
 
 
 # 프롬프트 앞에 붙는 첨부 블록. 사람이 읽어도 자연스럽고, UI 가 파싱하기도 쉽게.
-MARK = "[첨부 파일]"
+MARK = "[Attached files]"
 
 
 def prompt_prefix(atts: list[dict]) -> str:
@@ -189,7 +189,7 @@ def prompt_prefix(atts: list[dict]) -> str:
     lines = [MARK]
     for a in atts:
         lines.append(f"- {a['name']} → {a['path']}")
-    lines.append("위 파일을 필요한 도구로 먼저 확인한 뒤 답해줘.")
+    lines.append("Inspect the attached files with the appropriate tools before replying.")
     lines.append("")
     return "\n".join(lines)
 

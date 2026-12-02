@@ -76,3 +76,33 @@ test('model choice is persisted through the session model API', async ({ page, m
   if (viewport) await page.setViewportSize(viewport);
   expect(mockAside.calls.some(call => call.method === 'PUT' && call.path === `/api/sessions/${SESSION_A}/model` && Reflect.get(call.body as object, 'modelId') === 'gpt-6-luna')).toBe(true);
 });
+
+test('drafts stay with their conversation and survive closing Settings with Back', async ({ page }) => {
+  const composer = page.getByRole('textbox', { name: 'Message' });
+  const drawerButton = page.getByRole('button', { name: 'Open conversations' });
+  const sidebar = page.getByRole('complementary', { name: 'Conversations' });
+  async function openDrawer() {
+    if (await drawerButton.isVisible()) await drawerButton.click();
+  }
+
+  await composer.fill('Unsent Alpha draft');
+  await composer.blur();
+  await openDrawer();
+  await sidebar.getByRole('button', { name: /^Settings/ }).click();
+  const settings = page.getByRole('dialog', { name: 'Settings' });
+  await expect(settings).toBeVisible();
+  await page.goBack();
+  await expect(settings).toBeHidden();
+  await expect(composer).toHaveValue('Unsent Alpha draft');
+
+  await openDrawer();
+  await sidebar.getByRole('button', { name: /^Bravo conversation/ }).click();
+  await expect(composer).toHaveValue('');
+  await composer.fill('Separate Bravo draft');
+  await composer.blur();
+  await openDrawer();
+  await sidebar.getByRole('button', { name: /^Alpha conversation/ }).click();
+  await expect(composer).toHaveValue('Unsent Alpha draft');
+  await page.goBack();
+  await expect(composer).toHaveValue('Separate Bravo draft');
+});

@@ -77,3 +77,126 @@ test('sidebar shows ten recent conversations when no preference is stored', asyn
   await expect(conversations.getByRole('button', { name: 'Recent regression 7', exact: true })).toHaveCount(0);
   await expect(conversations.getByRole('button', { name: 'Show all', exact: true })).toBeVisible();
 });
+
+for (const { format, tag } of [{ format: 'MP3', tag: 'audio' }, { format: 'MP4', tag: 'video' }]) {
+  test(`local ${format} links open an in-chat player and preserve the conversation`, async ({ page, mockAside }) => {
+    const file = `artifacts/sample.${format.toLowerCase()}`;
+    const mediaPath = `/api/sessions/${SESSION_A}/file/${file}`;
+    mockAside.messages.get(SESSION_A)?.push({
+      seq: 2,
+      role: 'assistant',
+      blocks: [{ type: 'text', text: `[Local clip](${mediaPath}) · [Relative clip](${file}) · [External clip](https://example.com/${file})` }],
+      ts: Date.now(),
+    });
+    // Headless WebKit can fail to load its own controls' icon blobs for mock media.
+    mockAside.allowConsoleError(/^Button failed to load, iconName = (invalid|pip|airplay)-placard, layoutTraits = \[MacOSLayoutTraits Inline\], src = blob:/);
+    await page.route(`**${mediaPath}`, route => route.fulfill({ status: 204 }));
+    await page.goto(`/c/${SESSION_A}`);
+    await expect(page.getByRole('link', { name: 'External clip' })).toHaveAttribute('target', '_blank');
+
+    for (const title of ['Local clip', 'Relative clip']) {
+      await page.getByRole('link', { name: title }).click();
+      const player = page.getByRole('dialog', { name: title });
+      const media = player.locator(tag);
+      await expect(media).toHaveAttribute('src', mediaPath);
+      if (tag === 'video') {
+        await expect(media).toHaveAttribute('playsinline', '');
+        await expect(player.locator('video[controls]')).toHaveCount(0);
+        await media.evaluate((video: HTMLVideoElement) => {
+          let paused = true;
+          Object.defineProperty(video, 'paused', { get: () => paused });
+          video.play = async () => { paused = false; video.dispatchEvent(new Event('play')); };
+          video.pause = () => { paused = true; video.dispatchEvent(new Event('pause')); };
+        });
+        const pageCount = page.context().pages().length;
+        await player.getByRole('button', { name: 'Play video' }).click();
+        await player.getByRole('button', { name: 'Pause video' }).click();
+        await expect(player.getByRole('button', { name: 'Play video' })).toBeVisible();
+        expect(page.context().pages()).toHaveLength(pageCount);
+        await page.mouse.click(8, 120);
+        await expect(player).toBeVisible();
+      } else {
+        await expect(player.locator('audio[controls]')).toHaveCount(1);
+      }
+      const download = player.getByRole('link', { name: `Download ${format}` });
+      await expect(download).toHaveAttribute('href', mediaPath);
+      await expect(download).toHaveAttribute('target', '_blank');
+      await expect(page).toHaveURL(new RegExp(`/c/${SESSION_A}$`));
+      await media.dispatchEvent('error');
+      await expect(player.getByRole('status')).toContainText(`Could not play this ${tag} here.`);
+      await player.getByRole('button', { name: 'Close' }).click();
+      await expect(player).toBeHidden();
+    }
+  });
+}
+
+test('the iOS Home Screen app saves an MP4 through the share sheet without leaving the preview', async ({ page, mockAside }) => {
+  const mediaPath = `/api/sessions/${SESSION_A}/file/artifacts/Sample%20clip.mp4`;
+  mockAside.messages.get(SESSION_A)?.push({
+    seq: 2, role: 'assistant', ts: Date.now(),
+    blocks: [{ type: 'text', text: `[Sample clip](${mediaPath})` }],
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'standalone', { value: true });
+    Object.defineProperty(navigator, 'share', { value: async ({ files }: ShareData) => {
+      const file = files?.[0];
+      document.documentElement.dataset.sharedFile = `${file?.name}:${file?.type}:${file?.size}`;
+      throw new DOMException('Share sheet cancelled', 'AbortError');
+    } });
+  });
+  let attempts = 0;
+  await page.route(`**${mediaPath}`, route => {
+    if (route.request().resourceType() !== 'fetch') return route.fulfill({ status: 204 });
+    attempts += 1;
+    if (attempts === 1) return route.abort('failed');
+    return route.fulfill({ contentType: 'video/mp4', body: 'sample MP4' });
+  });
+  mockAside.allowConsoleError(/Failed to load resource/);
+  await page.goto(`/c/${SESSION_A}`);
+  await page.getByRole('link', { name: 'Sample clip' }).click();
+  const preview = page.getByRole('dialog', { name: 'Sample clip' });
+  await preview.getByRole('button', { name: 'Download MP4' }).click();
+  await expect(preview.getByText('Could not download the file. Try again.')).toBeVisible();
+  await preview.getByRole('button', { name: 'Download MP4' }).click();
+  const save = preview.getByRole('button', { name: 'Save MP4' });
+  await save.click();
+  await expect(page.locator('html')).toHaveAttribute('data-shared-file', 'Sample clip.mp4:video/mp4:10');
+  await expect(save).toBeVisible();
+  await expect(preview.getByText('Could not open the save menu. Try again.')).toHaveCount(0);
+  expect(page.context().pages()).toHaveLength(1);
+  await preview.getByRole('button', { name: 'Close' }).click();
+  await expect(preview).toBeHidden();
+  await expect(page).toHaveURL(new RegExp(`/c/${SESSION_A}$`));
+});
+
+test('overlapping upload batches reserve a shared twelve-file cap', async ({ page }) => {
+  let started = 0;
+  let release = () => {};
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/upload', async route => {
+    started += 1;
+    const name = decodeURIComponent(route.request().headers()['x-filename']);
+    await pending;
+    await route.fulfill({ json: { id: name, name, mime: 'text/plain', bytes: 5, url: '/api/upload/' + name } });
+  });
+  await page.goto(`/c/${SESSION_A}`);
+  await expect(page.getByRole('textbox', { name: 'Message' })).toBeEnabled();
+  const picker = page.locator('input[type=file]').first();
+  const selectBatch = (tag: string) => picker.evaluate((input: HTMLInputElement, prefix) => {
+    const transfer = new DataTransfer();
+    for (let index = 0; index < 8; index += 1) transfer.items.add(new File(['audit'], prefix + index + '.txt', { type: 'text/plain' }));
+    input.files = transfer.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }, tag);
+  try {
+    await selectBatch('first');
+    await expect.poll(() => started).toBe(1);
+    await selectBatch('second');
+    await expect.poll(() => started).toBe(2);
+    await expect(page.getByRole('button', { name: /^Remove (first|second)/ })).toHaveCount(12);
+    await expect(page.getByRole('alert')).toContainText('You can attach up to 12 files.');
+  } finally {
+    release();
+  }
+  await expect.poll(() => started).toBe(12);
+});

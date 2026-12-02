@@ -17,19 +17,39 @@ import { VISUAL_MESSAGE_PREFIX, visualDocument, visualTheme } from './visual';
 import { Activity } from './Activity';
 import { useMessageMenu } from './useMessageMenu';
 import { QueuedBubble } from './QueuedMessages';
+import { MediaDownload, MediaPlayer, type MediaFormat } from './MediaPlayer';
 import { Button } from './Button';
-import { Dialog, DialogDescription } from './Dialog';
+import { Dialog, DialogActions, DialogDescription } from './Dialog';
 import { DraftCard } from './DraftCard';
 import { DRAFT_LANGUAGES, parseDraft } from './drafts';
 
 const markdownPlugins = [remarkGfm];
 const highlightPlugins = [rehypeHighlight];
-const attachmentPrompt = /^\[첨부 (?:이미지|파일)\]\n((?:- .*\n)+)위 (?:이미지|파일)[을를][^\n]*(?:\n\n?)?/;
+const attachmentPrompt = /^\[(?:Attached files|첨부 (?:이미지|파일))\]\n((?:- .*\n)+)(?:Inspect the attached files with the appropriate tools before replying\.|위 (?:이미지|파일)[을를][^\n]*)(?:\n\n?)?/;
 const initialLocation = { index: 'LAST', align: 'end' } as const;
+const HISTORY_PREFETCH_VIEWPORTS = 2;
+const MESSAGE_VIEWPORT_BUFFER = { top: 640, bottom: 320 };
+const MESSAGE_ROW_BUFFER = { top: 3, bottom: 2 };
+const HISTORY_SCROLL_REST_MS = 50;
+type HistoryAnchor = { seq: string; offset: number };
 const PREVIEW_HEIGHT = 'clamp(240px, 62svh, 560px)';
-const messageListComponents = { Footer: function ChatBottomSpace() { return <div aria-hidden="true" {...stylex.props(styles.bottomSpace)} />; }, Scroller: forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(function ChatScroller({ style, ...props }, ref) {
+type HistoryControls = Pick<UseChat, 'olderMessageState' | 'loadOlderMessages'>;
+
+const messageListComponents = {
+  Header: function ChatHistoryHeader({ context }: { context: HistoryControls }) {
+    return <div {...stylex.props(styles.conversationStart)}><OlderMessages controls={context} /></div>;
+  },
+  Footer: function ChatBottomSpace() { return <div aria-hidden="true" {...stylex.props(styles.bottomSpace)} />; }, Scroller: forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(function ChatScroller({ style, ...props }, ref) {
   return <div {...props} ref={ref} id="chatScroll" role="region" aria-label="Conversation" tabIndex={0} style={style} {...stylex.props(styles.scroller)} />;
 }) };
+
+function OlderMessages({ controls }: { controls: HistoryControls }) {
+  const { olderMessageState, loadOlderMessages } = controls;
+  if (!olderMessageState) return null;
+  return <Button size="compact" disabled={olderMessageState === 'loading'} aria-busy={olderMessageState === 'loading'} onClick={() => void loadOlderMessages()}>
+    {olderMessageState === 'loading' ? 'Loading older messages…' : olderMessageState === 'error' ? 'Retry loading older messages' : 'Load older messages'}
+  </Button>;
+}
 
 export function messageText(message: ChatMessage) {
   return message.blocks.filter(block => block.type === 'text').map(block => block.text).join('\n');
@@ -123,6 +143,8 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
 }) {
   const { messages, pendingPrompt, liveAssistant, isRunning } = chat;
   const [isNavigatingTurns, setNavigatingTurns] = useState(false);
+  const [initialMessageSeq, setInitialMessageSeq] = useState(messages[0]?.seq);
+  if (initialMessageSeq === undefined && messages[0]) setInitialMessageSeq(messages[0].seq);
   const shouldReduceMotion = useReducedMotion();
   const lastConversationMessage = [...messages].reverse().find(message => message.role === 'assistant' || message.role === 'user');
   const onDraftAction = !isRunning && pendingPrompt === undefined && !chat.queuedMessages.length ? (prompt: string) => { void chat.send(prompt); } : undefined;
@@ -144,6 +166,9 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
   const queueCountRef = useRef(chat.queuedMessages.length);
   const isFollowingRef = useRef(true);
   const scrollFrameRef = useRef(0);
+  const historyAnchorRef = useRef<HistoryAnchor>(null);
+  const lastHistoryScrollRef = useRef(0);
+  const historyPrefetchArmedRef = useRef(false);
   const containerRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const container = containerRef.current;
@@ -152,13 +177,6 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
     observer.observe(container);
     return () => { observer.disconnect(); cancelAnimationFrame(scrollFrameRef.current); };
   }, [listRef]);
-  const [isFontReady, setFontReady] = useState(false);
-  useEffect(() => {
-    let isActive = true;
-    const fontStyle = getComputedStyle(document.documentElement);
-    void Promise.all(['--font-content', '--font-code'].map(name => document.fonts.load('16px ' + fontStyle.getPropertyValue(name).trim()))).then(() => document.fonts.ready, () => undefined).then(() => { if (isActive) setFontReady(true); });
-    return () => { isActive = false; };
-  }, []);
   useLayoutEffect(() => {
     if (pendingPrompt !== undefined || chat.queuedMessages.length > queueCountRef.current) { isFollowingRef.current = true; listRef.current?.scrollToIndex(initialLocation); }
     queueCountRef.current = chat.queuedMessages.length;
@@ -182,7 +200,115 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
   else if (isRunning) groups.push({ kind: 'working' });
   chat.queuedMessages.forEach((_, index) => groups.push({ kind: 'queue', index }));
   if (chat.isQueuePaused) groups.push({ kind: 'paused' });
-  return <div ref={containerRef} id="messages" {...stylex.props(styles.messages)} {...handlers} onClickCapture={event => { if (event.target instanceof Element && event.target.closest('summary')) isFollowingRef.current = false; }} onPointerDownCapture={event => { if (event.target instanceof Element && event.target.id === 'chatScroll') isFollowingRef.current = false; }} onWheelCapture={() => { isFollowingRef.current = false; }} onTouchMoveCapture={() => { isFollowingRef.current = false; }} onKeyDownCapture={event => { if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) isFollowingRef.current = false; }}><Virtuoso ref={listRef} data={groups} components={messageListComponents} initialTopMostItemIndex={initialLocation} initialItemCount={8} defaultItemHeight={96} increaseViewportBy={240} atBottomThreshold={2} atBottomStateChange={isAtBottom => { if (isAtBottom) isFollowingRef.current = true; onAtBottomChange(isAtBottom); }} followOutput={false} totalListHeightChanged={followLatest} style={{ height: '100%', visibility: isFontReady ? 'visible' : 'hidden' }} computeItemKey={(_, group) => group.kind === 'message' ? group.message.responseId ?? 'message-' + group.message.seq : group.kind === 'activity' ? 'activity-' + group.messages[0].seq : group.kind === 'queue' ? chat.queuedMessages[group.index].id : group.kind === 'live' ? liveAssistant?.responseId ?? liveAssistant?.streamId ?? 'live' : group.kind} itemContent={(index, group) => <div {...stylex.props(styles.row, group.kind === 'activity' && styles.activityRow, index === 0 && styles.firstRow)}>{renderGroup(group)}</div>} />{menu}{isNavigatingTurns && <Dialog title="Jump to turn" onClose={() => setNavigatingTurns(false)}><div {...stylex.props(styles.turnList)}>{groups.flatMap((group, index) => group.kind === 'message' && group.message.role === 'user' ? [<button key={group.message.seq} type="button" {...stylex.props(styles.turnButton)} onClick={() => { isFollowingRef.current = false; setNavigatingTurns(false); requestAnimationFrame(() => listRef.current?.scrollToIndex({ index, align: 'start' })); }}>{messageText(group.message).replace(attachmentPrompt, '') || 'Attachment'}</button>] : [])}</div>{!messages.some(message => message.role === 'user') && <DialogDescription>No turns in this conversation.</DialogDescription>}</Dialog>}</div>;
+  const initialSeq = initialMessageSeq ?? 0;
+  const prependedGroups = groups.filter(group => {
+    const lastSeq = group.kind === 'message' ? group.message.seq : group.kind === 'activity' ? group.messages.at(-1)?.seq : undefined;
+    return lastSeq !== undefined && lastSeq < initialSeq;
+  }).length;
+  // One log entry can produce both an activity group and a message row.
+  const firstItemIndex = 2 * initialSeq + 1 - prependedGroups;
+  const historyControls = { olderMessageState: chat.olderMessageState, loadOlderMessages: loadOlderHistory };
+
+  useLayoutEffect(() => {
+    const anchor = historyAnchorRef.current;
+    const scroller = containerRef.current?.querySelector<HTMLElement>('#chatScroll');
+    if (!anchor || !scroller) return;
+    const { seq, offset } = anchor;
+    const index = groups.findIndex(group => group.kind === 'message' && String(group.message.seq) === seq);
+    if (index < 0) { historyAnchorRef.current = null; return; }
+    let frame = 0;
+    let frames = 0;
+    let stableFrames = 0;
+    // Virtuoso first estimates the height of the prepended rows, then measures them.
+    function restore() {
+      if (historyAnchorRef.current !== anchor || !scroller) return;
+      frames += 1;
+      const row = scroller.querySelector<HTMLElement>(`[data-message-id="${seq}"]`);
+      if (!row && frames === 3) listRef.current?.scrollToIndex({ index, align: 'start', offset: -offset });
+      if (row) {
+        const shift = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - offset;
+        stableFrames = Math.abs(shift) <= 1 ? stableFrames + 1 : 0;
+        if (!stableFrames && frames >= 3) scroller.scrollBy({ top: shift, behavior: 'instant' });
+      }
+      if (frames < 12 && stableFrames < 3) frame = requestAnimationFrame(restore);
+      else historyAnchorRef.current = null;
+    }
+    frame = requestAnimationFrame(restore);
+    return () => cancelAnimationFrame(frame);
+  // The anchor belongs to the message update that prepends a page.
+  }, [messages, listRef]);
+
+  function loadOlderHistory() {
+    isFollowingRef.current = false;
+    historyPrefetchArmedRef.current = false;
+    return chat.loadOlderMessages(() => {
+      const scroller = containerRef.current?.querySelector<HTMLElement>('#chatScroll');
+      if (!scroller || performance.now() - lastHistoryScrollRef.current < HISTORY_SCROLL_REST_MS) return;
+      const { top, height } = scroller.getBoundingClientRect();
+      const line = top + height * 0.5;
+      const row = [...scroller.querySelectorAll<HTMLElement>('article[data-message-id]')].find(item => {
+        const bounds = item.getBoundingClientRect();
+        return bounds.bottom > line && bounds.top < top + height;
+      });
+      if (row?.dataset.messageId && /^\d+$/.test(row.dataset.messageId)) {
+        historyAnchorRef.current = { seq: row.dataset.messageId, offset: row.getBoundingClientRect().top - top };
+      }
+    });
+  }
+
+  function prefetchOlderHistory() {
+    if (historyPrefetchArmedRef.current && !isFollowingRef.current && chat.olderMessageState === 'ready') void loadOlderHistory();
+  }
+
+  function startReadingHistory() {
+    isFollowingRef.current = false;
+    historyAnchorRef.current = null;
+    historyPrefetchArmedRef.current = true;
+  }
+
+  return <div ref={containerRef} id="messages" {...stylex.props(styles.messages)} {...handlers}
+    onClickCapture={event => { if (event.target instanceof Element && event.target.closest('summary')) startReadingHistory(); }}
+    onPointerDownCapture={event => { if (event.target instanceof Element && event.target.id === 'chatScroll') startReadingHistory(); }}
+    onWheelCapture={startReadingHistory} onTouchMoveCapture={startReadingHistory}
+    onKeyDownCapture={event => {
+      if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) startReadingHistory();
+      else if (['ArrowDown', 'PageDown', 'End'].includes(event.key)) historyAnchorRef.current = null;
+      if (event.key === 'Home' && event.target instanceof HTMLElement && event.target.id === 'chatScroll') {
+        event.preventDefault();
+        if (event.target.scrollTop === 0) prefetchOlderHistory();
+        else event.target.scrollTo({ top: 0, behavior: 'instant' });
+      }
+    }}>
+    <Virtuoso ref={listRef} data={groups} components={messageListComponents} context={historyControls}
+      firstItemIndex={firstItemIndex} startReached={prefetchOlderHistory}
+      onScroll={event => {
+        lastHistoryScrollRef.current = performance.now();
+        const { scrollTop, clientHeight } = event.currentTarget;
+        if (scrollTop > 1 && scrollTop < clientHeight * HISTORY_PREFETCH_VIEWPORTS) prefetchOlderHistory();
+      }}
+      initialTopMostItemIndex={initialLocation} initialItemCount={8} defaultItemHeight={96}
+      increaseViewportBy={MESSAGE_VIEWPORT_BUFFER} minOverscanItemCount={MESSAGE_ROW_BUFFER}
+      atBottomThreshold={2} atBottomStateChange={isAtBottom => {
+        if (isAtBottom) { isFollowingRef.current = true; historyAnchorRef.current = null; }
+        onAtBottomChange(isAtBottom);
+      }} followOutput={false} totalListHeightChanged={followLatest} style={{ height: '100%' }}
+      computeItemKey={(_, group) => group.kind === 'message' ? group.message.responseId ?? 'message-' + group.message.seq : group.kind === 'activity' ? 'activity-' + group.messages[0].seq : group.kind === 'queue' ? chat.queuedMessages[group.index].id : group.kind === 'live' ? liveAssistant?.responseId ?? liveAssistant?.streamId ?? 'live' : group.kind}
+      itemContent={(_, group) => <div {...stylex.props(styles.row, group.kind === 'activity' && styles.activityRow)}>{renderGroup(group)}</div>} />
+    {menu}
+    {isNavigatingTurns && <Dialog title="Jump to turn" onClose={() => setNavigatingTurns(false)} disablePointerDismissal>
+      <div {...stylex.props(styles.turnList)}><OlderMessages controls={historyControls} />
+        {groups.flatMap((group, index) => group.kind === 'message' && group.message.role === 'user' ? [<button key={group.message.seq} type="button" {...stylex.props(styles.turnButton)} onClick={() => {
+          startReadingHistory();
+          setNavigatingTurns(false);
+          requestAnimationFrame(() => {
+            const headerHeight = document.getElementById('header')?.getBoundingClientRect().height ?? 0;
+            listRef.current?.scrollToIndex({ index, align: 'start', offset: -headerHeight });
+          });
+        }}>{messageText(group.message).replace(attachmentPrompt, '') || 'Attachment'}</button>] : [])}
+      </div>
+      {!messages.some(message => message.role === 'user') && <DialogDescription>No turns in this conversation.</DialogDescription>}
+    </Dialog>}
+  </div>;
 
   function followLatest() {
     cancelAnimationFrame(scrollFrameRef.current);
@@ -232,8 +358,36 @@ const markdownComponents: Components = {
     const imageSrc = src && sessionId && !/^(?:[a-z][a-z\d+.-]*:|[/#?])/i.test(src) ? `/api/sessions/${encodeURIComponent(sessionId)}/file/${src}` : src;
     return <button {...stylex.props(styles.imageButton)} onClick={() => imageSrc && onZoom(imageSrc)}><img src={imageSrc} alt={alt || 'Attachment'} loading="lazy" {...stylex.props(styles.image)} /></button>;
   },
-  a: ({ href, children, title }) => <a href={href} title={title} aria-label={title?.startsWith(CITATION_TITLE_PREFIX) ? title : undefined} {...stylex.props(title?.startsWith(CITATION_TITLE_PREFIX) && styles.citation)} target="_blank" rel="noopener noreferrer">{children}</a>,
+  a: function MarkdownLink({ href, children, title }) {
+    const { sessionId } = useContext(MarkdownContext);
+    const format = href?.match(/\.(mp3|mp4)$/i)?.[1].toLowerCase();
+    if (href && (format === 'mp3' || format === 'mp4')) {
+      const isRelayFile = /^\/api\/(?:sessions\/[A-Za-z0-9]{12,32}\/file\/.+|upload\/[^/]+)$/i.test(href);
+      if (isRelayFile) return <MediaLink href={href} format={format}>{children}</MediaLink>;
+      if (sessionId && !/^(?:[a-z][a-z\d+.-]*:|[/#?])/i.test(href)) {
+        return <MediaLink href={`/api/sessions/${encodeURIComponent(sessionId)}/file/${href}`} format={format}>{children}</MediaLink>;
+      }
+    }
+    return <a href={href} title={title} aria-label={title?.startsWith(CITATION_TITLE_PREFIX) ? title : undefined} {...stylex.props(title?.startsWith(CITATION_TITLE_PREFIX) && styles.citation)} target="_blank" rel="noopener noreferrer">{children}</a>;
+  },
 };
+
+function MediaLink({ href, format, children }: { href: string; format: MediaFormat; children: ReactNode }) {
+  const [isOpen, setOpen] = useState(false);
+  const isVideo = format === 'mp4';
+  const title = typeof children === 'string' ? children : isVideo ? 'Video preview' : 'Audio preview';
+  return <>
+    <a href={href} aria-haspopup="dialog" onClick={event => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      setOpen(true);
+    }}>{children}</a>
+    {isOpen && <Dialog title={title} onClose={() => setOpen(false)} disablePointerDismissal={isVideo}>
+      <MediaPlayer src={href} title={title} format={format} inlineOnly />
+      <MediaDownload key={href} href={href} format={format} />
+    </Dialog>}
+  </>;
+}
 
 const styles = stylex.create({
   turnList: { display: 'flex', flexDirection: 'column', maxHeight: '55svh', overflowY: 'auto', gap: 6 },
@@ -242,7 +396,7 @@ const styles = stylex.create({
   scroller: { overflowX: 'hidden', overflowAnchor: 'none', overscrollBehaviorY: 'contain', scrollbarWidth: 'thin' },
   row: { display: 'flex', flexDirection: 'column', width: '100%', minWidth: 0, maxWidth: 736, margin: '0 auto', padding: '0 max(20px, env(safe-area-inset-right)) 14px max(20px, env(safe-area-inset-left))', alignItems: 'stretch' },
   activityRow: { paddingBottom: 4 },
-  firstRow: { paddingTop: 'calc(var(--header-height) + 12px)' },
+  conversationStart: { display: 'flex', justifyContent: 'center', paddingTop: 'calc(var(--header-height) + 12px)', paddingBottom: 4 },
   bottomSpace: { height: 'calc(var(--composer-height) + var(--workspace-height, 0px))' },
   message: { minWidth: 0, maxWidth: '100%', flexShrink: 0 },
   user: { alignSelf: 'flex-end', backgroundColor: tokens.bubble, borderRadius: 24, padding: '12px 18px', maxWidth: '88%', fontSize: '1rem', lineHeight: 1.55 },

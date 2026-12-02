@@ -113,3 +113,33 @@ test('files menu opens a real artifact preview and settings theme persists', asy
   await expect(darkMode).toHaveAttribute('aria-checked', 'true');
   await expect.poll(() => page.evaluate(() => localStorage.getItem('asideTheme'))).toBe('dark');
 });
+
+test('Files retries a failed listing and previews MP3 and MP4', async ({ page, mockAside }) => {
+  const base = `/api/native/files/sessions/${SESSION_A}/artifacts`;
+  const media = ['sample.mp3', 'sample.mp4'];
+  let requestCount = 0;
+  mockAside.allowConsoleError(/^Button failed to load, iconName = (invalid|pip|airplay)-placard, layoutTraits = \[MacOSLayoutTraits Inline\], src = blob:/);
+  await page.route('**' + base, route => {
+    requestCount += 1;
+    if (requestCount === 1) return route.fulfill({ status: 503, json: { error: 'Unavailable' } });
+    return route.fulfill({ json: { items: media.map(name => ({
+      name, path: 'artifacts/' + name, absolutePath: '/tmp/' + name, bytes: 12, mtime: 1, kind: 'binary',
+    })) } });
+  });
+  await page.route('**' + base + '/artifacts/*', route => route.fulfill({ status: 204 }));
+  await page.goto(`/c/${SESSION_A}`);
+  await page.getByRole('button', { name: 'Minimize browser preview' }).click();
+  const drawerButton = page.getByRole('button', { name: 'Open conversations' });
+  if (await drawerButton.isVisible()) await drawerButton.click();
+  await page.getByRole('button', { name: 'Options for Alpha conversation' }).click();
+  await page.getByRole('menuitem', { name: 'Files & outputs' }).click();
+  const files = page.getByRole('dialog', { name: 'Files' });
+  await expect(files.getByRole('alert')).toContainText('Could not load files.');
+  await expect(files.getByText('No output files yet.')).toHaveCount(0);
+  await files.getByRole('button', { name: 'Try again' }).click();
+  for (const [index, name] of media.entries()) {
+    await files.getByRole('button', { name: new RegExp(name.replace('.', '\\.')) }).click();
+    await expect(files.locator(index === 0 ? 'audio[controls]' : 'video[controls][playsinline]')).toHaveAttribute('src', base + '/artifacts/' + name);
+  }
+  await expect(files.getByText('This file cannot be previewed here.')).toHaveCount(0);
+});

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import { Copy, Download, File, FileCode2, FileImage, FileText, Pencil, Trash2 } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
+import { getMediaFormat, MediaPlayer } from './MediaPlayer';
 import { Button } from './Button';
 import { Dialog, DialogActions, DialogDescription } from './Dialog';
 import { Sheet, ICON_STROKE } from './ui';
@@ -26,6 +27,8 @@ export function Artifacts({ sessionId, request, notify, onClose, onZoom }: {
   const [previewError, setPreviewError] = useState('');
   const [previewRevision, setPreviewRevision] = useState(0);
   const [isLoading, setLoading] = useState(true);
+  const [hasListError, setListError] = useState(false);
+  const [listRevision, setListRevision] = useState(0);
   const [isRenaming, setRenaming] = useState(false);
   const [isDeleting, setDeleting] = useState(false);
   const [isSaving, setSaving] = useState(false);
@@ -33,20 +36,21 @@ export function Artifacts({ sessionId, request, notify, onClose, onZoom }: {
 
   async function load(signal?: AbortSignal) {
     setLoading(true);
+    setListError(false);
     try {
       const response = await request(`/api/native/files/sessions/${encodeURIComponent(sessionId)}/artifacts`, { signal });
       const next = parseArtifacts(await response.json());
       if (signal?.aborted) return;
       setItems(next);
       setSelected(current => current && next.find(item => item.path === current.path));
-    } catch (error) {
-      if (!signal?.aborted) notify(error instanceof Error && error.message || 'Could not load files.', 'error');
+    } catch {
+      if (!signal?.aborted) setListError(true);
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
   }
 
-  useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort(); }, [sessionId]);
+  useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort(); }, [sessionId, listRevision]);
   useEffect(() => {
     if (!selected || !['text', 'csv'].includes(selected.kind)) { setTextPreview(undefined); setPreviewError(''); return; }
     const controller = new AbortController();
@@ -69,6 +73,8 @@ export function Artifacts({ sessionId, request, notify, onClose, onZoom }: {
 
   const selectedUrl = selected && `/api/native/files/sessions/${encodeURIComponent(sessionId)}/artifacts/${selected.path.split('/').map(encodeURIComponent).join('/')}`;
 
+  const mediaFormat = selected?.kind === 'binary' ? getMediaFormat(selected.name) : undefined;
+
   async function rename(name: string) {
     if (!selected || !name.trim()) return;
     setSaving(true);
@@ -90,9 +96,9 @@ export function Artifacts({ sessionId, request, notify, onClose, onZoom }: {
   }
 
   return <Sheet title="Files" onClose={onClose} isWide>
-    <div {...stylex.props(styles.header)}><div><h2 {...stylex.props(styles.title)}>Files</h2><p {...stylex.props(styles.subtitle)}>{items.length} {items.length === 1 ? 'file' : 'files'} from this conversation</p></div>{selected && <div {...stylex.props(styles.actions)}><Button size="compact" onClick={() => { void navigator.clipboard.writeText(selected.absolutePath).then(() => notify('File path copied.', 'success'), () => notify('Could not copy the file path.', 'error')); }}><Copy size={16} />Copy path</Button><Button size="compact" onClick={() => setRenaming(true)}><Pencil size={16} />Rename</Button><Button size="compact" variant="danger" onClick={() => setDeleting(true)}><Trash2 size={16} />Delete</Button></div>}</div>
+    <div {...stylex.props(styles.header)}><div><h2 {...stylex.props(styles.title)}>Files</h2><p {...stylex.props(styles.subtitle)}>{!isLoading && !hasListError && `${items.length} ${items.length === 1 ? 'file' : 'files'} from this conversation`}</p></div>{selected && <div {...stylex.props(styles.actions)}><Button size="compact" onClick={() => { void navigator.clipboard.writeText(selected.absolutePath).then(() => notify('File path copied.', 'success'), () => notify('Could not copy the file path.', 'error')); }}><Copy size={16} />Copy path</Button><Button size="compact" onClick={() => setRenaming(true)}><Pencil size={16} />Rename</Button><Button size="compact" variant="danger" onClick={() => setDeleting(true)}><Trash2 size={16} />Delete</Button></div>}</div>
     <div {...stylex.props(styles.layout)}>
-      <div {...stylex.props(styles.list)}>{isLoading && <p role="status" {...stylex.props(styles.empty)}>Loading…</p>}{!isLoading && items.length === 0 && <p {...stylex.props(styles.empty)}>No output files yet.</p>}{items.map(item => <button type="button" key={item.path} aria-current={selected?.path === item.path} {...stylex.props(styles.item, selected?.path === item.path && styles.selectedItem)} onClick={() => setSelected(item)}>{fileIcon(item)}<span {...stylex.props(styles.itemText)}><strong {...stylex.props(styles.itemName)}>{item.name}</strong><small {...stylex.props(styles.itemMeta)}>{formatBytes(item.bytes)} · {new Date(item.mtime).toLocaleString()}</small></span></button>)}</div>
+      <div {...stylex.props(styles.list)}>{isLoading && <p role="status" {...stylex.props(styles.empty)}>Loading…</p>}{hasListError && <PreviewError message="Could not load files." onRetry={() => setListRevision(value => value + 1)} />}{!isLoading && !hasListError && items.length === 0 && <p {...stylex.props(styles.empty)}>No output files yet.</p>}{items.map(item => <button type="button" key={item.path} aria-current={selected?.path === item.path} {...stylex.props(styles.item, selected?.path === item.path && styles.selectedItem)} onClick={() => setSelected(item)}>{fileIcon(item)}<span {...stylex.props(styles.itemText)}><strong {...stylex.props(styles.itemName)}>{item.name}</strong><small {...stylex.props(styles.itemMeta)}>{formatBytes(item.bytes)} · {new Date(item.mtime).toLocaleString()}</small></span></button>)}</div>
       <div {...stylex.props(styles.preview)}>{selected ? <>
         <div {...stylex.props(styles.previewHeader)}><span title={selected.path} {...stylex.props(styles.previewPath)}>{selected.path}</span><a href={`${selectedUrl}?download=true`} download={selected.name} {...stylex.props(styles.download)}><Download size={17} />Download</a></div>
         {selected.kind === 'image' && (onZoom ? <button type="button" aria-label={`Open ${selected.name}`} {...stylex.props(styles.mediaButton)} onClick={() => onZoom(selectedUrl!)}><img src={selectedUrl} alt={selected.name} {...stylex.props(styles.media)} /></button> : <img src={selectedUrl} alt={selected.name} {...stylex.props(styles.media)} />)}
@@ -100,7 +106,8 @@ export function Artifacts({ sessionId, request, notify, onClose, onZoom }: {
         {selected.kind === 'html' && <iframe src={selectedUrl} title={selected.name} sandbox="" {...stylex.props(styles.frame)} />}
         {selected.kind === 'text' && (previewError ? <PreviewError message={previewError} onRetry={() => setPreviewRevision(value => value + 1)} /> : <pre {...stylex.props(styles.code)}>{textPreview ?? 'Loading preview…'}</pre>)}
         {selected.kind === 'csv' && (previewError ? <PreviewError message={previewError} onRetry={() => setPreviewRevision(value => value + 1)} /> : <CsvPreview content={textPreview} />)}
-        {selected.kind === 'binary' && <div {...stylex.props(styles.emptyPreview)}><File size={36} /><p {...stylex.props(styles.emptyText)}>This file cannot be previewed here.</p><a href={`${selectedUrl}?download=true`} download={selected.name} {...stylex.props(styles.emptyLink)}>Download file</a></div>}
+        {mediaFormat && <MediaPlayer key={selectedUrl} src={selectedUrl!} title={selected.name} format={mediaFormat} />}
+        {selected.kind === 'binary' && !mediaFormat && <div {...stylex.props(styles.emptyPreview)}><File size={36} /><p {...stylex.props(styles.emptyText)}>This file cannot be previewed here.</p><a href={`${selectedUrl}?download=true`} download={selected.name} {...stylex.props(styles.emptyLink)}>Download file</a></div>}
       </> : <div {...stylex.props(styles.emptyPreview)}><FileText size={36} /><p {...stylex.props(styles.emptyText)}>Select a file to preview it.</p></div>}</div>
     </div>
     <AnimatePresence>{isRenaming && selected && <Dialog title="Rename file" initialFocus={renameInput} onClose={() => setRenaming(false)}><form onSubmit={event => { event.preventDefault(); const data = new FormData(event.currentTarget); void rename(String(data.get('name') ?? '')); }}><label {...stylex.props(styles.label)}>File name<input ref={renameInput} name="name" defaultValue={selected.name} {...stylex.props(styles.input)} /></label><DialogActions><Button onClick={() => setRenaming(false)}>Cancel</Button><Button type="submit" variant="primary" disabled={isSaving}>Rename</Button></DialogActions></form></Dialog>}</AnimatePresence>

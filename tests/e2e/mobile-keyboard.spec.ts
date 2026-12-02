@@ -221,3 +221,16 @@ async function shellBounds(page: Page) {
     return { top: Math.round(bounds.top), height: Math.round(bounds.height) };
   });
 }
+
+test('one tap sends while the iOS input toolbar is present without a viewport resize', async ({ page, mockAside }) => {
+  const screen = requiredViewport(page);
+  const draft = page.getByRole('textbox', { name: 'Message' });
+  await draft.fill('Send above the input toolbar');
+  const send = page.getByRole('button', { name: 'Send message' });
+  await expect.poll(async () => screen.height - ((await send.boundingBox())?.y ?? screen.height) - ((await send.boundingBox())?.height ?? 0)).toBeGreaterThanOrEqual(56);
+  await send.tap();
+  await expect(draft).toHaveValue('');
+  await expect(draft).not.toBeFocused();
+  await expect(page.getByText('Streamed assistant reply.')).toBeVisible();
+  expect(mockAside.socketMessages.filter(message => message.op === 'continue')).toHaveLength(1);
+});

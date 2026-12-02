@@ -133,12 +133,12 @@ def media_path(media_id: str) -> Path | None:
 # 가 되고, https 페이지에서 file: 스킴은 브라우저가 차단해 깨진 이미지로 뜬다.
 # (실제로 이 버그로 답변의 스크린샷이 alt 텍스트만 보였다.)
 _LOCAL_PATH_RE = re.compile(
-    r"(?:file://)?"
+    r"(?:file://|sandbox:(?://)?)?"
     r"/Users/[^/\s]+/\.aside/u/\d+/sessions/(?P<dir>[^/\s)\]]+)/(?P<rel>[^\s)\]\"']+)"
 )
 # 첨부 업로드도 같은 문제를 겪는다. 이쪽은 파일명 하나가 곧 id 다.
 _UPLOAD_PATH_RE = re.compile(
-    r"(?:file://)?"
+    r"(?:file://|sandbox:(?://)?)?"
     r"/Users/[^/\s]+/\.aside/u/\d+/uploads/(?P<fid>[^\s/)\]\"']+)"
 )
 
@@ -265,7 +265,7 @@ def normalize(line_obj: dict, seq: int) -> dict | None:
     return msg
 
 
-def read_messages(session_id: str, *, tail: int | None = None) -> tuple[list[dict], int]:
+def read_messages(session_id: str, *, tail: int | None = None, before: int | None = None) -> tuple[list[dict], int]:
     """(정규화된 메시지 목록, 파일 바이트 오프셋) 반환."""
     d = session_dir(session_id)
     if not d:
@@ -286,6 +286,8 @@ def read_messages(session_id: str, *, tail: int | None = None) -> tuple[list[dic
     msgs: list[dict] = []
     offset = seq = cursor = 0
     for raw in data.splitlines(keepends=True):
+        if before is not None and seq >= before:
+            break
         cursor += len(raw)
         if not raw.strip():
             continue
@@ -518,7 +520,10 @@ _meta: dict[str, tuple[int, int, str, str]] = {}       # id -> (mtime_ns, size, 
 _activity: dict[str, tuple[int, int, int]] = {}  # File metadata invalidates cached message timestamps.
 _TAIL_BYTES = 96 * 1024
 
-_ATT_BLOCK = re.compile(r"^\[첨부 (?:이미지|파일)\]\n(?:- .*\n)+위 (?:이미지|파일)을?를?[^\n]*\n\n?")
+_ATT_BLOCK = re.compile(
+    r"^\[(?:Attached files|첨부 (?:이미지|파일))\]\n(?:- .*\n)+"
+    r"(?:Inspect the attached files with the appropriate tools before replying\.|위 (?:이미지|파일)을?를?[^\n]*)\n\n?"
+)
 
 
 def _last_message_ns(path: Path, size: int) -> int:

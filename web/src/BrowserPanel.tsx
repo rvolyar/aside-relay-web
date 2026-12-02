@@ -353,6 +353,7 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
     }
   }
 
+  const isChatTabScope = Boolean(sessionId) && !isShowingAllTabs
   const availableTabs = tabs
   const filteredTabs = availableTabs.filter((tab) => {
     const needle = query.trim().toLocaleLowerCase()
@@ -474,12 +475,18 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
               <input ref={searchInputRef} {...stylex.props(styles.searchInput)} value={query} placeholder={`Search ${listMode}`} onChange={(event) => setQuery(event.target.value)} />
             </label>
           </div>
-          <div {...stylex.props(styles.listScope)}><div {...stylex.props(styles.meta)}>{listMode === "tabs" ? `${availableTabs.length + openingTabs.length} ${sessionId && !isShowingAllTabs ? 'chat tabs' : 'tabs'}` : `${libraryItems.length} ${listMode}`}</div>{listMode === "tabs" && <div {...stylex.props(styles.scopeActions)}>{sessionId && <Button size="compact" aria-expanded={isShowingAllTabs} onClick={() => { listGenerationRef.current += 1; setTabs([]); setShowingAllTabs(current => !current) }}>{isShowingAllTabs ? 'Chat tabs' : 'Show all'}</Button>}</div>}</div>
+          <div {...stylex.props(styles.listScope)}><div {...stylex.props(styles.meta)}>{listMode === "tabs" ? `${availableTabs.length + openingTabs.length} ${isChatTabScope ? 'chat tabs' : 'tabs'}` : `${libraryItems.length} ${listMode}`}</div>{listMode === "tabs" && <div {...stylex.props(styles.scopeActions)}>{sessionId && <Button size="compact" aria-expanded={isShowingAllTabs} onClick={() => { listGenerationRef.current += 1; setTabs([]); setShowingAllTabs(current => !current) }}>{isShowingAllTabs ? 'Chat tabs' : 'Show all'}</Button>}</div>}</div>
           <div {...stylex.props(styles.list)}>
             {listMode === "tabs" && liveGridTabs.length > 1 && <div {...stylex.props(styles.previewGrid)}>{liveGridTabs.map(tab => <PreviewCard key={tab.targetId} tab={tab} sessionId={sessionId} isShowingAll={isShowingAllTabs} onOpen={() => setSelectedTab(tab)} />)}</div>}
             {listMode === "tabs" && listError && <EmptyState title="Could not load tabs" detail={listError} />}
             {listMode === "tabs" && !listError && isLoadingTabs && tabs.length === 0 && <EmptyState title="Loading tabs…" detail="Chrome may take a moment to respond." />}
-            {listMode === "tabs" && !listError && !isLoadingTabs && filteredTabs.length === 0 && openingTabs.length === 0 && <EmptyState title={availableTabs.length ? "No matching tabs" : "No browser tabs"} detail={availableTabs.length ? "Try a different search." : "Open a tab here or in Aside."} />}
+            {listMode === "tabs" && !listError && !isLoadingTabs && filteredTabs.length === 0 && openingTabs.length === 0 && (
+              availableTabs.length
+                ? <EmptyState title="No matching tabs" detail="Try a different search." />
+                : isChatTabScope
+                  ? <EmptyState title="No tabs in this chat" detail="Choose Show all to see other tabs open in Aside." />
+                  : <EmptyState title="No browser tabs" detail="Open a tab here or in Aside." />
+            )}
             {listMode === "tabs" && openingTabs.map(tab => <div key={tab.id} role="status" {...stylex.props(styles.tabRow)}><Globe2 size={ICON_SIZE} aria-hidden="true" /><span {...stylex.props(styles.tabCopy)}><span {...stylex.props(styles.rowTitle)}>{new URL(tab.url).hostname}</span><span {...stylex.props(styles.rowMeta)}>Opening…</span></span></div>)}
             {listMode === "tabs" && filteredTabs.map((tab) => (
               <button key={tab.targetId} data-browser-tab={tab.targetId} title={tab.title || "Untitled tab"} {...stylex.props(styles.tabRow)} type="button" onClick={() => setSelectedTab(tab)}>
