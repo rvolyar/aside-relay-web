@@ -823,7 +823,7 @@ async def api_upload(request: Request):
     except Exception:
         pass
     try:
-        return uploads.save(raw, name)
+        return await uploads.save_upload(raw, name)
     except ValueError as exc:
         raise HTTPException(415, str(exc))
 

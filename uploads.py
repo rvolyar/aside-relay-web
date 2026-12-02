@@ -11,10 +11,14 @@
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import logging
 import os
+import subprocess
+import tempfile
+import threading
 import zipfile
 from pathlib import Path
 
@@ -48,9 +52,18 @@ _OFFICE_KINDS = {
     "xl/": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"),
     "ppt/": ("application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx"),
 }
+_AVIF_BRANDS = {b"avif", b"avis"}
+_HEIF_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"hevm", b"hevs", b"mif1", b"msf1"}
+_HEIF_KIND = ("image/heif", "heif")
+_HEIF_CONVERSIONS = threading.BoundedSemaphore(2)
 
 
 def sniff(raw: bytes, name: str | None = None) -> tuple[str, str] | None:
+    kind = _detect_kind(raw, name)
+    return None if kind == _HEIF_KIND else kind
+
+
+def _detect_kind(raw: bytes, name: str | None) -> tuple[str, str] | None:
     for magic, mime, ext in _MAGIC:
         if raw.startswith(magic):
             if ext == "webp" and raw[8:12] != b"WEBP":
@@ -59,13 +72,17 @@ def sniff(raw: bytes, name: str | None = None) -> tuple[str, str] | None:
     if len(raw) >= 12 and raw[4:8] == b"ftyp":
         brand = raw[8:12]
         box_size = int.from_bytes(raw[:4], "big")
-        brands = {brand}
-        if 16 <= box_size <= len(raw):
-            brands.update(raw[offset:offset + 4] for offset in range(16, box_size - 3, 4))
-        if brands.intersection((b"avif", b"avis")):
+        if brand in _AVIF_BRANDS:
             return "image/avif", "avif"
-        if brands.intersection((b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"hevm", b"hevs", b"mif1", b"msf1")):
-            return None
+        is_heif = brand in _HEIF_BRANDS
+        if 16 <= box_size <= len(raw):
+            for offset in range(16, box_size - 3, 4):
+                compatible_brand = raw[offset:offset + 4]
+                if compatible_brand in _AVIF_BRANDS:
+                    return "image/avif", "avif"
+                is_heif = is_heif or compatible_brand in _HEIF_BRANDS
+        if is_heif:
+            return _HEIF_KIND
         return ("video/quicktime", "mov") if brand == b"qt  " else ("video/mp4", "mp4")
     if raw.startswith(b"PK\x03\x04"):
         try:
@@ -89,11 +106,31 @@ def sniff(raw: bytes, name: str | None = None) -> tuple[str, str] | None:
 
 
 def save(raw: bytes, name: str | None = None) -> dict:
+    return _save_prepared(*_prepare_upload(raw, name))
+
+
+async def save_upload(raw: bytes, name: str | None = None) -> dict:
+    prepared = await asyncio.to_thread(_prepare_upload, raw, name)
+    # Publish the completed file on the server thread so other requests cannot
+    # read or deduplicate it while it is still being written.
+    return _save_prepared(*prepared)
+
+
+def _prepare_upload(raw: bytes, name: str | None) -> tuple[bytes, str | None, tuple[str, str]]:
     if not raw or len(raw) > config.UPLOAD_MAX_BYTES:
         raise ValueError("File is empty or exceeds the upload size limit")
-    kind = sniff(raw, name)
+    kind = _detect_kind(raw, name)
+    if kind == _HEIF_KIND:
+        raw = _heif_to_jpeg(raw)
+        path = Path(_safe_name(name))
+        name = (path.parent / f"{path.stem or 'photo'}.jpg").as_posix()
+        kind = ("image/jpeg", "jpg")
     if not kind:
         raise ValueError("Choose an image, PDF, video, Office document, or UTF-8 text/code file")
+    return raw, name, kind
+
+
+def _save_prepared(raw: bytes, name: str | None, kind: tuple[str, str]) -> dict:
     mime, ext = kind
     digest = hashlib.sha256(raw).hexdigest()[:16]
     fid = f"{digest}.{ext}"
@@ -126,6 +163,32 @@ def save(raw: bytes, name: str | None = None) -> dict:
         "bytes": len(raw),
         "url": f"/api/upload/{fid}",
     }
+
+
+def _heif_to_jpeg(raw: bytes) -> bytes:
+    """Render the primary HEIF image with macOS ImageIO through sips."""
+    with _HEIF_CONVERSIONS, tempfile.TemporaryDirectory(prefix="aside-relay-photo-") as directory:
+        source = Path(directory) / "photo.heic"
+        target = Path(directory) / "photo.jpg"
+        try:
+            source.write_bytes(raw)
+            subprocess.run(
+                ["/usr/bin/sips", "-s", "format", "jpeg", "-s", "formatOptions", "85",
+                 "-Z", "1600", str(source), "--out", str(target)],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
+            )
+            if not 0 < target.stat().st_size <= config.UPLOAD_MAX_BYTES:
+                raise ValueError("Converted photo exceeds the upload size limit")
+            converted = target.read_bytes()
+        except FileNotFoundError as exc:
+            if exc.filename == "/usr/bin/sips":
+                raise ValueError("HEIC conversion requires macOS. Export the photo as JPEG and try again.") from exc
+            raise ValueError("Could not convert this HEIC photo") from exc
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError("Could not convert this HEIC photo") from exc
+        if not converted.startswith(b"\xff\xd8\xff"):
+            raise ValueError("Could not convert this HEIC photo")
+        return converted
 
 
 def path_of(fid: str) -> Path | None:

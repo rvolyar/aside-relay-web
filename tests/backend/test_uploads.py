@@ -1,7 +1,10 @@
 import hashlib
 import io
+import subprocess
+import sys
 import zipfile
 from pathlib import Path
+from unittest import skipUnless
 from unittest.mock import patch
 
 from tests.backend import support
@@ -10,6 +13,8 @@ from fastapi.testclient import TestClient
 import config
 import server
 import uploads
+
+HEIF_HEADER = b"\x00\x00\x00\x14ftypisom\x00\x00\x00\x00heic"
 
 
 class UploadsTest(support.IsolatedBackendTest):
@@ -115,6 +120,51 @@ class UploadsTest(support.IsolatedBackendTest):
 
         self.assertEqual(oversized.status_code, 413)
         self.assertEqual(unsupported.status_code, 415)
+
+    async def test_upload_api_saves_only_the_converted_jpeg(self):
+        jpeg = b"\xff\xd8\xffconverted fixture"
+        with patch.object(uploads, "_heif_to_jpeg", return_value=jpeg) as convert:
+            response = self.client.post(
+                "/api/upload", headers={**self.auth, "X-Filename": "folder/Photo.HEIC"}, content=HEIF_HEADER
+            )
+        convert.assert_called_once_with(HEIF_HEADER)
+        self.assertEqual(response.status_code, 200, response.text)
+        attachment = response.json()
+        self.assertEqual(attachment["name"], "folder/Photo.jpg")
+        self.assertEqual(attachment["mime"], "image/jpeg")
+        self.assertEqual(list(self.uploads_root.iterdir()), [self.uploads_root / attachment["id"]])
+        preview = self.client.get(attachment["url"], headers=self.auth)
+        self.assertEqual(preview.headers["content-type"], "image/jpeg")
+        self.assertEqual(preview.content, jpeg)
+
+    async def test_heif_conversion_failure_and_oversized_input_leave_no_files(self):
+        headers = {**self.auth, "X-Filename": "Photo.HEIC"}
+        with patch.object(config, "UPLOAD_MAX_BYTES", len(HEIF_HEADER) - 1), patch.object(uploads, "_heif_to_jpeg") as convert:
+            oversized = self.client.post("/api/upload", headers=headers, content=HEIF_HEADER)
+            convert.assert_not_called()
+        with patch.object(uploads.subprocess, "run", side_effect=subprocess.TimeoutExpired("sips", 15)):
+            timed_out = self.client.post("/api/upload", headers=headers, content=HEIF_HEADER)
+        self.assertEqual(oversized.status_code, 413)
+        self.assertEqual(timed_out.status_code, 415)
+        self.assertEqual(timed_out.json()["detail"], "Could not convert this HEIC photo")
+        self.assertEqual(list(self.uploads_root.iterdir()), [])
+
+    @skipUnless(sys.platform == "darwin", "HEIC conversion uses macOS sips")
+    async def test_upload_api_converts_a_portrait_heic_photo(self):
+        # The synthetic fixture is a 320 × 1700 portrait with red and blue stripes.
+        heic = Path(__file__).resolve().parents[1] / "fixtures" / "portrait-stripes.heic"
+        response = self.client.post(
+            "/api/upload", headers={**self.auth, "X-Filename": "portrait.HEIC"}, content=heic.read_bytes()
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        attachment = response.json()
+        self.assertEqual(attachment["name"], "portrait.jpg")
+        self.assertEqual(attachment["mime"], "image/jpeg")
+        saved = self.uploads_root / attachment["id"]
+        shape = subprocess.check_output(["/usr/bin/sips", "-g", "pixelWidth", "-g", "pixelHeight", str(saved)],
+                                        text=True, timeout=15)
+        self.assertRegex(shape, r"pixelWidth: 30[12]\b")
+        self.assertRegex(shape, r"pixelHeight: 1600\b")
 
 
 if __name__ == "__main__":

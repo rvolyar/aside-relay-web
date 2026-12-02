@@ -4,6 +4,27 @@ const RELATIVE_IMAGE_PATH = 'tmp/image.webp';
 const IMAGE_API_PATH = `/api/sessions/${SESSION_A}/file/${RELATIVE_IMAGE_PATH}`;
 const IMAGE_BODY = '<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"><rect width="3" height="2" fill="red"/></svg>';
 
+test('HEIC uploads use the converted JPEG preview and can be sent', async ({ page }) => {
+  const filename = 'portrait-stripes.heic';
+  const previewUrl = '/api/upload/converted-photo.jpg';
+  await page.route('**/api/upload', async route => {
+    expect(decodeURIComponent(route.request().headers()['x-filename'])).toBe(filename);
+    await route.fulfill({ json: { id: 'converted-photo.jpg', name: 'portrait-stripes.jpg', mime: 'image/jpeg', bytes: 8, url: previewUrl } });
+  });
+  await page.route(`**${previewUrl}`, route => route.fulfill({ contentType: 'image/svg+xml', body: IMAGE_BODY }));
+
+  await page.goto(`/c/${SESSION_A}`);
+  await expect(page.getByRole('textbox', { name: 'Message' })).toBeEnabled();
+  const picker = page.locator('input[type=file]').first();
+  await expect(picker).toHaveAttribute('accept', /\.heic/);
+  await picker.setInputFiles(`tests/fixtures/${filename}`);
+
+  const image = page.getByRole('img', { name: 'portrait-stripes.jpg' });
+  await expect(image).toHaveAttribute('src', previewUrl);
+  await expect.poll(() => image.evaluate(element => element instanceof HTMLImageElement ? element.naturalWidth : 0)).toBe(3);
+  await expect(page.getByRole('button', { name: 'Send message' })).toBeEnabled();
+});
+
 test('relative Markdown image loads through the session file API and keeps its URL when expanded', async ({ page, mockAside }) => {
   mockAside.messages.get(SESSION_A)?.push({
     seq: 2,
