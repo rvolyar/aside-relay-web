@@ -64,6 +64,8 @@ export class MockAside {
   workspace: Record<string, unknown> = { status: 'idle', summary: 'Two files changed.', agents: [], todos: [], outputs: [] };
   preferences: Record<string, unknown> = { followUpBehavior: 'queue', sidebarRecentChatLimit: 3, defaultProjectId: null };
   tabs = [{ targetId: BROWSER_TAB_ID, title: BROWSER_TAB_TITLE, url: BROWSER_TAB_URL, active: true, loaded: true, lastAccessed: Date.now() }];
+  socketConnections = 0;
+  answerPings = true;
   private socket?: WebSocketRoute;
   private pendingRun?: { payload: Record<string, unknown>; gate: Gate };
   private delayedNativePage?: { cursor: string; gate: Gate };
@@ -75,6 +77,7 @@ export class MockAside {
   async install() {
     await this.page.routeWebSocket('**/ws', ws => {
       this.socket = ws;
+      this.socketConnections += 1;
       ws.send(JSON.stringify({ op: 'hello', running: [...this.running] }));
       ws.onMessage(message => this.onSocketMessage(String(message)));
     });
@@ -116,6 +119,7 @@ export class MockAside {
   private onSocketMessage(raw: string) {
     const payload = JSON.parse(raw) as Record<string, unknown>;
     this.socketMessages.push(payload);
+    if (payload.op === 'ping' && this.answerPings) this.socket?.send(JSON.stringify({ op: 'pong' }));
     if (payload.op !== 'run' && payload.op !== 'continue') return;
     const pending = { payload, gate: gate() };
     if (this.pauseRuns) {

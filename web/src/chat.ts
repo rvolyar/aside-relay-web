@@ -37,6 +37,8 @@ const MESSAGE_TAIL = 400
 const HISTORY_PAGE_SIZE = 400
 const RUN_POLL_INTERVAL_MS = 6_000
 const SESSION_REFRESH_INTERVAL_MS = 5_000
+const SOCKET_SILENCE_MS = 50_000
+const SOCKET_PROBE_MS = 5_000
 const QUEUE_REFRESH_INTERVAL_MS = 1_500
 const FOLLOWUP_REQUEST_TIMEOUT_MS = 60_000
 const RUN_REQUEST_RECOVERY_INTERVAL_MS = 750
@@ -237,6 +239,9 @@ export const useChat = (): UseChat => {
 
   const tokenRef = useRef("")
   const socketRef = useRef<WebSocket | undefined>(undefined)
+  const socketProbeRef = useRef<(() => void) | undefined>(undefined)
+  const socketProbeTimerRef = useRef<number | undefined>(undefined)
+  const lastSocketActivityRef = useRef(0)
   const reconnectTimerRef = useRef<number | undefined>(undefined)
   const reconnectAttemptsRef = useRef(0)
   const hasRefreshedSocketAuthRef = useRef(false)
@@ -1043,13 +1048,35 @@ export const useChat = (): UseChat => {
     if (isUnmountedRef.current) return
     const current = socketRef.current
     if (current?.readyState === WebSocket.OPEN || current?.readyState === WebSocket.CONNECTING) return
+    window.clearTimeout(reconnectTimerRef.current)
+    reconnectTimerRef.current = undefined
     const protocol = location.protocol === "https:" ? "wss:" : "ws:"
     const socket = new WebSocket(`${protocol}//${location.host}/ws`)
     let didOpen = false
+    function cancelProbe() {
+      window.clearTimeout(socketProbeTimerRef.current)
+      socketProbeTimerRef.current = undefined
+    }
+    cancelProbe()
     socketRef.current = socket
+    socketProbeRef.current = () => {
+      if (socketRef.current !== socket || socket.readyState !== WebSocket.OPEN ||
+          socketProbeTimerRef.current !== undefined) return
+      const sentAt = performance.now()
+      socketProbeTimerRef.current = window.setTimeout(() => {
+        socketProbeTimerRef.current = undefined
+        if (socketRef.current !== socket || document.visibilityState !== "visible" ||
+            performance.now() - sentAt > 2 * SOCKET_PROBE_MS) return
+        // The closing handshake can also stall. Recover pending requests immediately.
+        handleDisconnect(4000)
+        socket.close(4000, "No heartbeat")
+      }, SOCKET_PROBE_MS)
+      socket.send(JSON.stringify({ op: "ping" }))
+    }
     socket.onopen = () => {
       if (socketRef.current !== socket) return
       didOpen = true
+      lastSocketActivityRef.current = performance.now()
       hasRefreshedSocketAuthRef.current = false
       reconnectAttemptsRef.current = 0
       setIsConnected(true)
@@ -1066,23 +1093,32 @@ export const useChat = (): UseChat => {
         })
       }
     }
-    socket.onmessage = handleSocketMessage
+    socket.onmessage = (event) => {
+      if (socketRef.current !== socket) return
+      lastSocketActivityRef.current = performance.now()
+      cancelProbe()
+      handleSocketMessage(event)
+    }
     socket.onerror = () => undefined
-    socket.onclose = (event) => {
+    socket.onclose = (event) => handleDisconnect(event.code)
+
+    function handleDisconnect(code: number) {
       if (socketRef.current !== socket || isUnmountedRef.current) return
+      cancelProbe()
       socketRef.current = undefined
+      socketProbeRef.current = undefined
       setIsConnected(false)
       const closedWithToken = tokenRef.current
       const tokenSaveRevision = tokenSaveRevisionRef.current
       pendingRequestsRef.current.forEach((_pending, requestId) => {
         void recoverPendingRequest(requestId)
       })
-      if (event.code === 4401 && hasRefreshedSocketAuthRef.current) {
+      if (code === 4401 && hasRefreshedSocketAuthRef.current) {
         setAuthError("Authentication failed. Sign in again to reconnect.")
         return
       }
       if (
-        (!didOpen || event.code === 4401) &&
+        (!didOpen || code === 4401) &&
         closedWithToken &&
         !hasRefreshedSocketAuthRef.current
       ) {
@@ -1119,10 +1155,42 @@ export const useChat = (): UseChat => {
           tokenSaveRevision !== tokenSaveRevisionRef.current
         ) return
         const delay = Math.min(20_000, 1_000 * 2 ** reconnectAttemptsRef.current++)
-        reconnectTimerRef.current = window.setTimeout(connectSocket, delay)
+        reconnectTimerRef.current = window.setTimeout(() => {
+          reconnectTimerRef.current = undefined
+          connectSocket()
+        }, delay)
       }
     }
   }, [fetchMessages, handleSocketMessage, recoverPendingRequest, subscribe])
+
+  useEffect(() => {
+    function probeOnReturn() {
+      if (document.visibilityState !== "visible" || isUnmountedRef.current) return
+      if (socketRef.current) {
+        socketProbeRef.current?.()
+      } else if (reconnectTimerRef.current !== undefined) {
+        window.clearTimeout(reconnectTimerRef.current)
+        reconnectTimerRef.current = undefined
+        connectSocket()
+      }
+    }
+
+    const watchdog = window.setInterval(() => {
+      if (document.visibilityState === "visible" &&
+          performance.now() - lastSocketActivityRef.current > SOCKET_SILENCE_MS) {
+        socketProbeRef.current?.()
+      }
+    }, 10_000)
+    document.addEventListener("visibilitychange", probeOnReturn)
+    window.addEventListener("online", probeOnReturn)
+    window.addEventListener("pageshow", probeOnReturn)
+    return () => {
+      window.clearInterval(watchdog)
+      document.removeEventListener("visibilitychange", probeOnReturn)
+      window.removeEventListener("online", probeOnReturn)
+      window.removeEventListener("pageshow", probeOnReturn)
+    }
+  }, [connectSocket])
 
   const send = useCallback(
     async (prompt: string, attachments: UploadAttachment[] = [], model?: ModelConfig, options?: RunOptions) => {
@@ -1602,6 +1670,10 @@ export const useChat = (): UseChat => {
       olderMessageRequestRef.current = undefined
       queueRequestRef.current?.abort()
       window.clearTimeout(reconnectTimerRef.current)
+      reconnectTimerRef.current = undefined
+      window.clearTimeout(socketProbeTimerRef.current)
+      socketProbeTimerRef.current = undefined
+      socketProbeRef.current = undefined
       const socket = socketRef.current
       socketRef.current = undefined
       socket?.close()

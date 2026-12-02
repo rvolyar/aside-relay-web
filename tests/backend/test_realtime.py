@@ -90,6 +90,14 @@ class RealtimeWebSocketTests(support.IsolatedBackendTest):
         self.assertEqual(still_open["requestId"], "still-open")
         subscribe.assert_not_awaited()
 
+    async def test_client_ping_receives_a_pong(self):
+        with self.client.websocket_connect(
+            "/ws", headers={"authorization": f"Bearer {support.TEST_TOKEN}"}
+        ) as socket:
+            self.assertEqual(socket.receive_json()["op"], "hello")
+            socket.send_json({"op": "ping"})
+            self.assertEqual(socket.receive_json(), {"op": "pong"})
+
     async def test_duplicate_run_request_starts_once_and_replays_same_receipt(self):
         run = SimpleNamespace(session_id=SESSION_ID, stream_id="run-1", error=None)
         start = AsyncMock(return_value=run)
