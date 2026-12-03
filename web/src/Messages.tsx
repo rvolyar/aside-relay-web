@@ -116,6 +116,7 @@ function estimateHistoryHeights(groups: MessageGroup[]) {
   const contentWidth = Math.min(736, viewport?.clientWidth || innerWidth) - 40;
   const measure = document.createElement('canvas').getContext('2d');
   if (measure) measure.font = `${fontSize}px ${rootStyle.getPropertyValue('--font-content').trim() || 'sans-serif'}`;
+  const textWidth = (text: string) => measure?.measureText(text).width ?? text.length * fontSize * .48;
 
   return groups.map(group => {
     if (group.kind === 'activity') return 29;
@@ -138,10 +139,19 @@ function estimateHistoryHeights(groups: MessageGroup[]) {
       } else if (!line.trim()) {
         height += isUser ? lineHeight : 12;
       } else if (!isUser && /^\s*\|.*\|\s*$/.test(line)) {
-        height += 42;
+        const cells = line.trim().slice(1, -1).split(/(?<!\\)\|/);
+        if (cells.every(cell => /^\s*:?-+:?\s*$/.test(cell))) {
+          height += 36; // The separator has no table row, but the table has vertical margins.
+          continue;
+        }
+        const widths = cells.map(cell => textWidth(cell.trim().replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')) * .875);
+        const totalWidth = widths.reduce((sum, width) => sum + width, 0);
+        const extraWidth = Math.max(0, lineWidth - cells.length * 120);
+        const rowLines = Math.max(1, ...widths.map(width =>
+          Math.ceil(width / (92 + (totalWidth ? extraWidth * width / totalWidth : 0)))));
+        height += 23 + rowLines * lineHeight * .875;
       } else {
-        const width = measure?.measureText(line).width ?? line.length * fontSize * .48;
-        height += Math.max(1, Math.ceil(width / Math.max(70, lineWidth - fontSize))) * lineHeight;
+        height += Math.max(1, Math.ceil(textWidth(line) / Math.max(70, lineWidth - fontSize))) * lineHeight;
       }
     }
     height += message.blocks.filter(block => block.type === 'image').length * imageHeight;

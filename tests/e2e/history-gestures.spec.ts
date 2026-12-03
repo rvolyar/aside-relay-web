@@ -8,11 +8,14 @@ test.use({ viewport, userAgent, deviceScaleFactor, hasTouch: true, isMobile: fal
 test('mixed-height messages stay steady during older and newer gestures', async ({ page, context, browserName, mockAside }) => {
   test.setTimeout(45_000);
   mockAside.tabs = [];
+  const tallTable = '\n\n| Item | Details |\n|---|---|\n' + Array.from({ length: 5 }, (_, index) =>
+    `| Entry ${index} | ${'Mixed-length notes and an [example](https://example.org). '.repeat(3)} |`).join('\n');
   mockAside.messages.set(SESSION_A, Array.from({ length: 400 }, (_, seq) => ({
     seq, role: seq % 2 ? 'assistant' : 'user', ts: 1780000000000 + seq,
     blocks: [{ type: 'text', text: `Gesture turn ${seq}`
       + (seq % 7 === 0 ? '\n\n' + 'The transcript includes longer messages and variable row heights. '.repeat(18) : '')
-      + (seq % 13 === 0 ? '\n\n```js\nconst entries = sample.map(item => item.value);\n```' : '') }],
+      + (seq % 13 === 0 ? '\n\n```js\nconst entries = sample.map(item => item.value);\n```' : '')
+      + (seq === 369 || seq === 387 ? tallTable : '') }],
   })));
   await page.goto(`/c/${SESSION_A}`);
   const scroller = page.locator('#chatScroll');
