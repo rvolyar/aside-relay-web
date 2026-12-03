@@ -335,8 +335,7 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
           startReadingHistory();
           setNavigatingTurns(false);
           requestAnimationFrame(() => {
-            const headerHeight = document.getElementById('header')?.getBoundingClientRect().height ?? 0;
-            listRef.current?.scrollToIndex({ index, align: 'start', offset: -headerHeight });
+            listRef.current?.scrollToIndex({ index, align: 'start', offset: -8 });
           });
         }}>{messageText(group.message).replace(attachmentPrompt, '') || 'Attachment'}</button>] : [])}
       </div>
@@ -445,7 +444,7 @@ const styles = stylex.create({
   scroller: { overflowX: 'hidden', overflowAnchor: 'none', overscrollBehaviorY: 'contain', scrollbarWidth: 'thin' },
   row: { display: 'flex', flexDirection: 'column', width: '100%', minWidth: 0, maxWidth: 736, margin: '0 auto', padding: '0 max(20px, env(safe-area-inset-right)) 14px max(20px, env(safe-area-inset-left))', alignItems: 'stretch' },
   activityRow: { paddingBottom: 4 },
-  conversationStart: { display: 'flex', justifyContent: 'center', paddingTop: 'calc(var(--header-height) + 12px)', paddingBottom: 4 },
+  conversationStart: { display: 'flex', justifyContent: 'center', paddingTop: 12, paddingBottom: 4 },
   message: { minWidth: 0, maxWidth: '100%', flexShrink: 0 },
   user: { alignSelf: 'flex-end', backgroundColor: tokens.bubble, borderRadius: 24, padding: '12px 18px', maxWidth: '88%', fontSize: '1rem', lineHeight: 1.55 },
   userText: { fontFamily: 'var(--font-content)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },

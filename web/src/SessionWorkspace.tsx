@@ -212,7 +212,7 @@ export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onSta
   return <aside aria-label="Session workspace" {...stylex.props(styles.workspace)}>
     {suspension && <button type="button" {...stylex.props(styles.attention)} onClick={() => setPanel({ suspensionKey: suspension.key })}><MessageSquareMore size={16} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>{suspension.title}</span><strong>{suspension.requiresHost ? 'Review' : 'Respond'}</strong></button>}
     {hasToolbar && <div {...stylex.props(styles.toolbar)}>
-      {state.agents.length > 0 && <button type="button" {...stylex.props(styles.chip)} aria-label={`Open agents, ${agentCounts.active} active, ${agentCounts.complete} complete, ${agentCounts.failed} failed`} onClick={() => setPanel('agents')}><AsideIcon size={15} /><span>{state.agents.length} agents</span>{agentCounts.active > 0 && <LoaderCircle size={13} {...stylex.props(styles.spinner)} aria-hidden="true" />}</button>}
+      {state.agents.length > 0 && <button type="button" {...stylex.props(styles.chip)} aria-label={`Open agents, ${agentCounts.active} active, ${agentCounts.complete} complete, ${agentCounts.failed} failed`} onClick={() => setPanel('agents')}><AsideIcon size={15} /><span>{state.agents.length} {state.agents.length === 1 ? 'agent' : 'agents'}{agentCounts.active > 0 ? ` · ${agentCounts.active} active` : ''}</span>{agentCounts.active > 0 && <LoaderCircle size={13} {...stylex.props(styles.spinner)} aria-hidden="true" />}</button>}
       {state.todos.length > 0 && <button type="button" {...stylex.props(styles.chip)} aria-label={`Open tasks, ${completedTodos} of ${state.todos.length} complete`} onClick={() => setPanel('todos')}><ListTodo size={15} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>{completedTodos}/{state.todos.length} tasks</span></button>}
       {state.summary && <button type="button" {...stylex.props(styles.chip)} onClick={() => setPanel('summary')}>Details</button>}
       {state.outputs.length > 0 && onOutputs && <button type="button" {...stylex.props(styles.chip)} onClick={onOutputs}><Files size={15} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>{state.outputs.length} outputs</span></button>}
@@ -272,7 +272,9 @@ function SuspensionPanel({ suspension, answers, customAnswers, customAnswer, isA
   if (suspension.kind === 'approval') return <>
     {suspension.message && <DialogDescription>{suspension.message}</DialogDescription>}
     {suspension.requiresHost ? <DialogDescription>Review this request in Aside on your Mac or through Aside’s Remote Control. The task stays paused until you respond there.</DialogDescription> : <>
-      {suspension.canAlwaysAllow && <label {...stylex.props(styles.checkbox)}><input type="checkbox" checked={isAlwaysAllowed} onChange={event => onAlwaysAllowed(event.currentTarget.checked)} />Do not ask again for this permission</label>}
+      {suspension.canAlwaysAllow
+        ? <label {...stylex.props(styles.checkbox)}><input type="checkbox" checked={isAlwaysAllowed} onChange={event => onAlwaysAllowed(event.currentTarget.checked)} />Remember this decision for this permission</label>
+        : <p {...stylex.props(styles.approvalScope)}>Your decision applies to this request only.</p>}
       <DialogActions><Button disabled={isResolving} onClick={() => void onResolve({ verdict: 'deny', always: suspension.canAlwaysAllow && isAlwaysAllowed })}>Deny</Button><Button disabled={isResolving} variant="primary" onClick={() => void onResolve({ verdict: 'allow', always: suspension.canAlwaysAllow && isAlwaysAllowed })}>Allow</Button></DialogActions>
     </>}
   </>;
@@ -424,6 +426,7 @@ const styles = stylex.create({
   todoList: { display: 'flex', flexDirection: 'column', gap: 2, margin: 0, padding: 0, listStyle: 'none' },
   todo: { display: 'flex', alignItems: 'flex-start', gap: 9, padding: '9px 4px', color: tokens.text, fontSize: '0.875rem', lineHeight: 1.5 },
   label: { display: 'flex', flexDirection: 'column', gap: 7, color: tokens.muted, fontSize: '0.8125rem' },
+  approvalScope: { margin: '8px 0 0', color: tokens.muted, fontSize: '.8125rem', lineHeight: 1.45 },
   checkbox: { display: 'flex', alignItems: 'center', gap: 8, minHeight: 44, color: tokens.text, fontSize: '0.8125rem' },
   textarea: { width: '100%', resize: 'vertical', minHeight: 82, padding: '10px 12px', borderWidth: 1, borderStyle: 'solid', borderColor: tokens.border, borderRadius: 12, backgroundColor: tokens.canvas, color: tokens.text, fontSize: '0.9375rem', lineHeight: 1.5 },
   answerInput: { width: '100%', minHeight: 40, padding: '8px 11px', borderWidth: 1, borderStyle: 'solid', borderColor: tokens.border, borderRadius: 11, backgroundColor: tokens.canvas, color: tokens.text, fontSize: '0.875rem' },

@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Bookmark,
+  ChevronDown,
   CornerDownLeft,
   ExternalLink,
   Focus,
@@ -10,7 +11,6 @@ import {
   History,
   Maximize2,
   Search,
-  Send,
   Trash2,
   X,
 } from "lucide-react"
@@ -434,38 +434,44 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
 
           <section aria-label="Ask Aside about this tab" {...stylex.props(styles.askAside)}>
             <h3 {...stylex.props(styles.askTitle)}>Ask Aside about this tab</h3>
-            <textarea
-              {...stylex.props(styles.textarea)}
-              value={instruction}
-              rows={3}
-              aria-label="Instructions for this tab"
-              placeholder="What should happen on this page?"
-              onChange={(event) => setInstruction(event.target.value)}
-            />
-            <Button
-              variant="primary"
-              disabled={!!busyAction || !instruction.trim() || isSelectedTabAsleep || isSelectedTabMissing || previewStatus === "asleep" || previewStatus === "missing"}
-              onClick={() => {
-                const task = instruction.trim()
-                if (!task) return
-                onStart(`Use browser tab targetId=${selectedTab.targetId} (${selectedTab.title}, ${selectedTab.url}) and follow these instructions:\n\n${task}`)
-              }}
-            >
-              <Send size={18} strokeWidth={ICON_STROKE} /> Start in chat
-            </Button>
+            <div {...stylex.props(styles.askInputRow)}>
+              <textarea
+                {...stylex.props(styles.textarea)}
+                value={instruction}
+                rows={1}
+                aria-label="Instructions for this tab"
+                placeholder="Type an instruction"
+                onChange={(event) => setInstruction(event.target.value)}
+              />
+              <Button
+                variant="primary"
+                {...stylex.props(styles.addInstruction)}
+                disabled={!!busyAction || !instruction.trim() || isSelectedTabAsleep || isSelectedTabMissing || previewStatus === "asleep" || previewStatus === "missing"}
+                onClick={() => {
+                  const task = instruction.trim()
+                  if (!task) return
+                  onStart(`Use browser tab targetId=${selectedTab.targetId} (${selectedTab.title}, ${selectedTab.url}) and follow these instructions:\n\n${task}`)
+                }}
+              >
+                Add to chat
+              </Button>
+            </div>
           </section>
 
-          <div {...stylex.props(styles.actionGrid)}>
-            <Button disabled={!!busyAction || isSelectedTabAsleep || isSelectedTabMissing || previewStatus === "missing"} onClick={() => void runTabAction("focus")}>
-              <Focus size={18} strokeWidth={ICON_STROKE} /> Focus
-            </Button>
-            <Button disabled={!!busyAction} onClick={() => void runTabAction("open")}>
-              <ExternalLink size={18} strokeWidth={ICON_STROKE} /> Open copy
-            </Button>
-          </div>
-          <div {...stylex.props(styles.confirmRow)}>
-            <Button ref={closeButtonRef} disabled={!!busyAction} aria-haspopup="dialog" onClick={() => setIsConfirmingClose(true)}><Trash2 size={18} strokeWidth={ICON_STROKE} />Close tab</Button>
-          </div>
+          <details key={selectedTab.targetId} {...stylex.props(styles.tabActions)}>
+            <summary {...stylex.props(styles.actionsSummary)}>Tab actions<ChevronDown size={16} strokeWidth={ICON_STROKE} aria-hidden="true" /></summary>
+            <div {...stylex.props(styles.actionGrid)}>
+              <Button disabled={!!busyAction || isSelectedTabAsleep || isSelectedTabMissing || previewStatus === "missing"} onClick={() => void runTabAction("focus")}>
+                <Focus size={18} strokeWidth={ICON_STROKE} /> Focus in Aside
+              </Button>
+              <Button disabled={!!busyAction} onClick={() => void runTabAction("open")}>
+                <ExternalLink size={18} strokeWidth={ICON_STROKE} /> Duplicate tab
+              </Button>
+            </div>
+            <div {...stylex.props(styles.confirmRow)}>
+              <Button ref={closeButtonRef} disabled={!!busyAction} aria-haspopup="dialog" onClick={() => setIsConfirmingClose(true)}><Trash2 size={18} strokeWidth={ICON_STROKE} />Close tab</Button>
+            </div>
+          </details>
         </div>
       ) : (
         <div {...stylex.props(styles.listView)}>
@@ -652,7 +658,11 @@ const styles = stylex.create({
   previewSpinner: { width: 22, height: 22, borderRadius: 999, borderWidth: 2, borderStyle: "solid", borderColor: tokens.border, borderTopColor: tokens.text, animationName: stylex.keyframes({ to: { transform: "rotate(360deg)" } }), animationDuration: "800ms", animationTimingFunction: "linear", animationIterationCount: "infinite" },
   askAside: { display: "grid", gap: 8, marginTop: 6, paddingTop: 12, borderTopWidth: 1, borderTopStyle: "solid", borderTopColor: tokens.border },
   askTitle: { margin: "0 2px", fontSize: ".875rem", fontWeight: 650 },
-  textarea: { width: "100%", minHeight: 88, resize: "vertical", padding: "13px 14px", borderWidth: 1, borderStyle: "solid", borderColor: tokens.border, borderRadius: 14, backgroundColor: tokens.canvas, color: tokens.text, fontFamily: tokens.font, fontSize: '1rem', lineHeight: 1.45 },
+  addInstruction: { flexShrink: 0, whiteSpace: "nowrap", opacity: { ":disabled": 1 }, backgroundColor: { ":disabled": tokens.surface }, borderColor: { ":disabled": tokens.border }, color: { ":disabled": tokens.muted } },
+  askInputRow: { display: "flex", alignItems: "end", minWidth: 0, gap: 8 },
+  textarea: { width: "100%", minWidth: 0, minHeight: 44, maxHeight: 110, fieldSizing: "content", resize: "none", padding: "10px 12px", borderWidth: 1, borderStyle: "solid", borderColor: tokens.border, borderRadius: 14, backgroundColor: tokens.canvas, color: tokens.text, fontFamily: tokens.font, fontSize: '1rem', lineHeight: 1.45 },
+  tabActions: { borderTopWidth: 1, borderTopStyle: "solid", borderTopColor: tokens.border, marginTop: 5 },
+  actionsSummary: { display: "flex", alignItems: "center", justifyContent: "space-between", minHeight: 44, padding: "0 6px", color: tokens.text, fontSize: ".8125rem", fontWeight: 600, cursor: "pointer", listStyle: "none", "::-webkit-details-marker": { display: "none" } },
   actionGrid: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 },
   externalLink: { minHeight: 44, textDecoration: "none", "@media (max-width: 355px)": { paddingInline: 9 } },
   expandView: { minHeight: 44, "@media (max-width: 355px)": { paddingInline: 9 } },

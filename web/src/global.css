@@ -29,8 +29,6 @@
   }
   html::before, dialog[data-motion-overlay]::before { content: ''; position: fixed; top: 0; right: 0; left: 0; height: env(safe-area-inset-top, 0px); background: var(--canvas); z-index: 2147483647; pointer-events: none; }
   html {
-    --composer-height: 118px;
-    --header-height: calc(68px + env(safe-area-inset-top));
     --glass: rgb(247 247 247 / .78); --glass-border: rgb(0 0 0 / .08);
     --glass-shadow: inset 0 1px 1px rgb(255 255 255 / .7), 0 4px 20px rgb(0 0 0 / .06);
     --canvas: #ffffff; --surface: #f7f7f7; --bubble: #f1f1f1; --text: #171717;
@@ -66,11 +64,14 @@
   button, input, textarea { -webkit-appearance: none; }
   button { touch-action: manipulation; }
   #composer:focus-within { --composer-tools-display: flex; }
+  #composer form:has(#draft:focus-visible) { outline: 2px solid var(--muted); outline-offset: -2px; }
+  #composer #draft:focus-visible { outline: none; }
   @media (pointer: coarse) {
     #composer:focus-within { --composer-tools-display: var(--keyboard-tools-display, none); }
-    body:has([data-app-dialog][data-open]) #composer { --composer-tools-display: flex; }
   }
-  :focus, :focus-visible { outline: none; }
+  input[type="checkbox"], input[type="radio"] { appearance: auto; accent-color: var(--primary); }
+  :focus { outline: none; }
+  :is(button, a, input, textarea, select, [tabindex]):focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
   img { max-width: 100%; }
   a { color: inherit; text-underline-offset: 3px; overflow-wrap: anywhere; }
   dialog { color: inherit; }
