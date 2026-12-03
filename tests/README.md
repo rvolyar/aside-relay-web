@@ -38,6 +38,22 @@ Browser failures save screenshots, traces, and an HTML report under
 `output/playwright/`; CI uploads that folder on failure. Inspect a trace with
 `npx playwright show-trace <trace.zip>`.
 
+## Benchmark mobile web
+
+Build both revisions before comparing them. Run this from the candidate checkout:
+
+```bash
+npm run --silent benchmark:mobile -- --baseline /path/to/built-baseline --runs 5
+```
+
+The benchmark alternates revisions and records every sample plus the medians.
+It opens an 825-message conversation in a fresh browser context, then exercises
+typing, scrolling, history paging, the drawer, Settings, sending, and reopening
+the first chat. Chromium uses a mobile viewport, 4× CPU throttling, and a
+75 ms / 1.6 Mbps download profile. Mobile WebKit runs at local speed.
+`--engine webkit` or `--engine chromium` selects one browser. The fixture serves
+production bundles and gzip assets over loopback with in-memory chat data.
+
 ## SMURF test strategy
 
 The suite follows [Google's SMURF tradeoffs](https://testing.googleblog.com/2024/10/smurf-beyond-test-pyramid.html):
