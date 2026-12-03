@@ -150,7 +150,7 @@ export type UseChat = {
   request: (path: string, init?: RequestInit) => Promise<Response>
   refreshSessions: () => Promise<void>
   refreshMessages: () => Promise<boolean>
-  loadOlderMessages: (beforePrepend?: () => void) => Promise<void>
+  loadOlderMessages: (beforePrepend?: (signal: AbortSignal) => void | Promise<void>) => Promise<void>
   loadMore: () => Promise<void>
   openSession: (sessionId: string) => Promise<boolean>
   newChat: () => void

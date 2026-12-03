@@ -34,7 +34,7 @@ const initialLocation = { index: 'LAST', align: 'end' } as const;
 const HISTORY_PREFETCH_VIEWPORTS = 2;
 const MESSAGE_VIEWPORT_BUFFER = { top: 640, bottom: 320 };
 const MESSAGE_ROW_BUFFER = { top: 3, bottom: 2 };
-const HISTORY_SCROLL_REST_MS = 50;
+const HISTORY_SCROLL_IDLE_MS = 130;
 type HistoryAnchor = { seq: string; offset: number };
 const PREVIEW_HEIGHT = 'clamp(240px, 62svh, 560px)';
 type HistoryControls = Pick<UseChat, 'olderMessageState' | 'loadOlderMessages'>;
@@ -275,18 +275,40 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
   function loadOlderHistory() {
     isFollowingRef.current = false;
     historyPrefetchArmedRef.current = false;
-    return chat.loadOlderMessages(() => {
-      const scroller = containerRef.current?.querySelector<HTMLElement>('#chatScroll');
-      if (!scroller || performance.now() - lastHistoryScrollRef.current < HISTORY_SCROLL_REST_MS) return;
-      const { top, height } = scroller.getBoundingClientRect();
-      const line = top + height * 0.5;
-      const row = [...scroller.querySelectorAll<HTMLElement>('article[data-message-id]')].find(item => {
-        const bounds = item.getBoundingClientRect();
-        return bounds.bottom > line && bounds.top < top + height;
-      });
-      if (row?.dataset.messageId && /^\d+$/.test(row.dataset.messageId)) {
-        historyAnchorRef.current = { seq: row.dataset.messageId, offset: row.getBoundingClientRect().top - top };
+    return chat.loadOlderMessages(waitForHistoryViewport);
+  }
+
+  function waitForHistoryViewport(signal: AbortSignal) {
+    return new Promise<void>(resolve => {
+      let timer: number | undefined;
+      function finish() {
+        window.clearTimeout(timer);
+        signal.removeEventListener('abort', finish);
+        resolve();
       }
+      function checkViewport() {
+        const scroller = containerRef.current?.querySelector<HTMLElement>('#chatScroll');
+        if (signal.aborted || !scroller) { finish(); return; }
+        // Keep changing the list's leading offset out of an active flick.
+        // At the top edge there is no more upward motion to interrupt.
+        const remaining = HISTORY_SCROLL_IDLE_MS - (performance.now() - lastHistoryScrollRef.current);
+        if (scroller.scrollTop > 1 && remaining > 0) {
+          timer = window.setTimeout(checkViewport, Math.ceil(remaining));
+          return;
+        }
+        const { top, height } = scroller.getBoundingClientRect();
+        const line = top + height * 0.5;
+        const row = [...scroller.querySelectorAll<HTMLElement>('article[data-message-id]')].find(item => {
+          const bounds = item.getBoundingClientRect();
+          return bounds.bottom > line && bounds.top < top + height;
+        });
+        if (row?.dataset.messageId && /^\d+$/.test(row.dataset.messageId)) {
+          historyAnchorRef.current = { seq: row.dataset.messageId, offset: row.getBoundingClientRect().top - top };
+        }
+        finish();
+      }
+      signal.addEventListener('abort', finish, { once: true });
+      checkViewport();
     });
   }
 

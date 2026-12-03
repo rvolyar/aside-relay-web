@@ -485,7 +485,7 @@ export const useChat = (): UseChat => {
     [api, reconcileLiveAssistant, resetMessageHistory, subscribe],
   )
 
-  const loadOlderMessages = useCallback(async (beforePrepend?: () => void) => {
+  const loadOlderMessages = useCallback(async (beforePrepend?: (signal: AbortSignal) => void | Promise<void>) => {
     const id = sessionIdRef.current
     const before = messagesRef.current[0]?.seq
     if (!id || before === undefined || !olderMessageState || olderMessageRequestRef.current) return
@@ -499,10 +499,13 @@ export const useChat = (): UseChat => {
         parseMessagesResponse, { cache: "no-store", signal: controller.signal },
       )
       if (controller.signal.aborted || generation !== openGenerationRef.current) return
+      if (page.messages.length && beforePrepend) {
+        await beforePrepend(controller.signal)
+        if (controller.signal.aborted || generation !== openGenerationRef.current) return
+      }
       const earliest = messagesRef.current[0]?.seq ?? before
       const prefix = page.messages.filter((message) => message.seq < earliest)
       if (prefix.length) {
-        beforePrepend?.()
         const nextMessages = [...prefix, ...messagesRef.current]
         messagesRef.current = nextMessages
         setMessages(nextMessages)
