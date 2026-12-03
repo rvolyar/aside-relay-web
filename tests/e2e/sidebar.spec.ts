@@ -39,6 +39,19 @@ test('show all sends server-side status and search filters', async ({ page, mock
   await expect.poll(() => mockAside.calls.some(call => call.path.includes('/api/native/sessions?') && call.path.includes('status=suspended') && call.path.includes('q=bravo'))).toBe(true);
 });
 
+test('lists chats without a No project heading when there are no projects', async ({ page }) => {
+  await page.route('**/api/native/projects', route => route.fulfill({ json: { items: [] } }));
+  await page.reload();
+  await expect(page.getByRole('article', { name: 'Response' })).toBeVisible();
+  const sidebar = await openConversations(page);
+  await expect(sidebar.getByText('Alpha conversation')).toBeVisible();
+  await expect(sidebar.getByRole('heading', { name: 'No project', exact: true })).toHaveCount(0);
+
+  await sidebar.getByRole('button', { name: 'Show all' }).click();
+  await expect(sidebar.getByText('Echo conversation')).toBeVisible();
+  await expect(sidebar.getByRole('heading', { name: 'No project', exact: true })).toHaveCount(0);
+});
+
 test('groups by project and combines project and status checklists', async ({ page, mockAside }) => {
   mockAside.sessions[0].projectId = 'project-one-01';
   mockAside.sessions[1].projectId = 'project-two-02';
@@ -79,6 +92,7 @@ test('groups by project and combines project and status checklists', async ({ pa
   })).toBe(true);
   await expect(sidebar.getByText('Alpha conversation')).toBeVisible();
   await expect(sidebar.getByText('Bravo conversation')).toBeVisible();
+  await expect(sidebar.getByRole('heading', { name: 'No project', exact: true })).toBeVisible();
   await expect(sidebar.getByText('Delta conversation')).toBeVisible();
   await expect(sidebar.getByRole('heading', { name: 'Studio' })).toHaveCount(0);
 });

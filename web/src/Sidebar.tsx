@@ -299,9 +299,11 @@ function projectRows(sessions: SidebarSession[], projects: Project[], sort: Side
       (prioritizePinned ? Number(right.isPinned) - Number(left.isPinned) : 0)
       || (sort === 'newest' ? right.mtime - left.mtime : left.mtime - right.mtime),
     );
+    const rows = items.map(session => ({ kind: 'session' as const, session }));
+    if (id === undefined && projects.length === 0 && sections.size === 1) return rows;
     return [
       { kind: 'heading', key: id === undefined ? 'unassigned' : `project:${id}`, title: id === undefined ? 'No project' : projectDetails.get(id)?.name ?? 'Project unavailable' },
-      ...items.map(session => ({ kind: 'session' as const, session })),
+      ...rows,
     ];
   });
 }
