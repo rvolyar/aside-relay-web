@@ -1044,7 +1044,7 @@ export const useChat = (): UseChat => {
     ],
   )
 
-  const connectSocket = useCallback(() => {
+  const connectSocket = useCallback((bootHistoryGeneration?: number) => {
     if (isUnmountedRef.current) return
     const current = socketRef.current
     if (current?.readyState === WebSocket.OPEN || current?.readyState === WebSocket.CONNECTING) return
@@ -1083,6 +1083,12 @@ export const useChat = (): UseChat => {
       const selectedSessionId = sessionIdRef.current
       if (selectedSessionId) {
         const generation = openGenerationRef.current
+        if (generation === bootHistoryGeneration && messagesRef.current.length > 0) {
+          // Boot has a fresh sequence and file offset. The subscription replays
+          // messages written after that snapshot. Reconnects still reload history.
+          subscribe(selectedSessionId)
+          return
+        }
         void fetchMessages(selectedSessionId, generation).catch(() => {
           if (
             generation === openGenerationRef.current &&
@@ -1660,7 +1666,7 @@ export const useChat = (): UseChat => {
       storeToken(accessToken)
       if (isUnmountedRef.current) return
       await restoreSavedSession(loadSessionPage("reset"))
-      connectSocket()
+      connectSocket(openGenerationRef.current)
       if (!isUnmountedRef.current) setIsReady(true)
     }
     void boot()
