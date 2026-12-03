@@ -90,6 +90,7 @@ export function ImagePreview({ src, title = 'Image', url, kind = 'image', onClos
         }} onPointerUp={endGesture} onPointerCancel={endGesture} onLostPointerCapture={endGesture}
       >
       <header {...stylex.props(styles.header)}><div {...stylex.props(styles.identity)}><h2 {...stylex.props(styles.title)}>{title}</h2>{url && <a href={url} target="_blank" rel="noopener noreferrer external" aria-label={OPEN_IN_BROWSER_LABEL} {...stylex.props(styles.url)}>{url}</a>}</div><IconButton label={`Close ${dialogTitle.toLowerCase()}`} onClick={onClose}><X size={22} strokeWidth={ICON_STROKE} /></IconButton></header>
+      {isBrowser && <p {...stylex.props(styles.browserGuide)}>Tap to click · Drag to scroll · Pinch to zoom</p>}
       <div {...controlInput} role={isBrowser ? 'button' : 'region'} aria-label={isBrowser ? 'Control browser page' : 'Zoomable image'} aria-description={isBrowser ? 'Click to interact, drag or use the wheel to scroll the remote page. Use two fingers or the zoom buttons to zoom. Drag the title to close.' : 'Pinch to zoom, drag to move. Swipe down at 100% or from the title to close. Use plus and minus to zoom, arrow keys to move, or zero to reset.'} tabIndex={0} {...stylex.props(styles.viewport, isBrowser && styles.browserViewport)}
         onKeyDown={event => {
           if (isBrowser) { controlInput.onKeyDown(event); return; }
@@ -166,7 +167,8 @@ const styles = stylex.create({
   title: { margin: 0, fontSize: '0.9375rem', lineHeight: 1.4, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   url: { display: 'block', fontSize: '0.6875rem', lineHeight: 1.5, color: tokens.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textDecoration: 'none' },
   viewport: { flex: 1, minHeight: 0, minWidth: 0, overflow: 'hidden', position: 'relative', touchAction: 'none', overscrollBehavior: 'none', cursor: 'grab' },
-  browserViewport: { cursor: 'crosshair' },
+  browserGuide: { flexShrink: 0, margin: '0 12px 8px', textAlign: 'center', color: tokens.muted, fontSize: '.75rem', lineHeight: 1.4 },
+  browserViewport: { cursor: 'crosshair', backgroundColor: tokens.surface, margin: '0 max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left))', borderWidth: 1, borderStyle: 'solid', borderColor: tokens.border, borderRadius: 12 },
   browserInput: { padding: '8px max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left))', flexShrink: 0 },
   image: { display: 'block', width: '100%', height: '100%', objectFit: 'contain', touchAction: 'none', pointerEvents: 'none', willChange: 'transform' },
   controls: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12, flexShrink: 0, padding: '8px 12px max(12px, env(safe-area-inset-bottom))' },

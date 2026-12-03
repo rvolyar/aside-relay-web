@@ -368,7 +368,7 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
     if (!text) return
     void sendControl({ action: "type", text }).then(isSent => { if (isSent) setControlText(current => current === text ? "" : current) })
   }}>
-    <input {...stylex.props(styles.typeInput)} value={controlText} placeholder="Type into the focused field" aria-label="Text to type in browser" onChange={event => setControlText(event.target.value)} />
+    <input {...stylex.props(styles.typeInput)} value={controlText} placeholder="Type into the page" aria-label="Text to type in browser" onChange={event => setControlText(event.target.value)} />
     <Button size="compact" type="submit" disabled={!controlText || !!busyAction}>Type</Button>
     <button type="button" {...stylex.props(styles.smallIconButton)} aria-label="Press Enter" disabled={!!busyAction} onClick={() => void sendControl({ action: "key", key: "Enter" })}><CornerDownLeft size={18} strokeWidth={ICON_STROKE} /></button>
   </form>
@@ -386,7 +386,10 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
         >
           <ArrowLeft size={ICON_SIZE} strokeWidth={ICON_STROKE} />
         </button> : <span aria-hidden="true" />}
-        <h2 {...stylex.props(styles.heading)}>Browser</h2>
+        {selectedTab ? <div {...stylex.props(styles.selectedHeading)}>
+          <span {...stylex.props(styles.browserCaption)}>Remote browser</span>
+          <h2 {...stylex.props(styles.tabTitle)} title={selectedTab.title}>{selectedTab.title || "Untitled tab"}</h2>
+        </div> : <h2 {...stylex.props(styles.heading)}>Browser</h2>}
         <button {...stylex.props(styles.iconButton)} type="button" aria-label="Close browser" onClick={onClose}>
           <X size={ICON_SIZE} strokeWidth={ICON_STROKE} />
         </button>
@@ -394,60 +397,63 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
 
       {selectedTab ? (
         <div {...stylex.props(styles.detail)}>
-          <div {...stylex.props(styles.tabIdentity)}>
-            <h3 {...stylex.props(styles.tabTitle)}>{selectedTab.title || "Untitled tab"}</h3>
-            <form {...stylex.props(styles.addressBar)} onSubmit={event => {
-              event.preventDefault()
-              const url = getWebsiteUrl(address)
-              if (!url) return notify("Enter a full http:// or https:// URL.", "error")
-              void sendControl({ action: "navigate", url })
-            }}>
-              <input {...stylex.props(styles.addressInput)} aria-label="Website address" value={address} inputMode="url" autoCapitalize="none" autoCorrect="off" onChange={event => setAddress(event.target.value)} />
-              <button type="submit" {...stylex.props(styles.smallIconButton)} aria-label="Go to address" disabled={!canControl || !!busyAction}><CornerDownLeft size={17} strokeWidth={ICON_STROKE} /></button>
-            </form>
-          </div>
-
-          {websiteUrl && <Button nativeButton={false} render={<a href={websiteUrl} target="_blank" rel="noopener noreferrer external" />} {...stylex.props(styles.externalLink)}>
-            <ExternalLink size={18} strokeWidth={ICON_STROKE} aria-hidden="true" /> {OPEN_IN_BROWSER_LABEL}
-          </Button>}
-
-          <div {...stylex.props(styles.navigationBar)}>
-            <button type="button" {...stylex.props(styles.smallIconButton)} aria-label="Back" disabled={!canControl || !!busyAction} onClick={() => void sendControl({ action: "back" })}><ArrowLeft size={18} strokeWidth={ICON_STROKE} /></button>
-            <button type="button" {...stylex.props(styles.smallIconButton)} aria-label="Forward" disabled={!canControl || !!busyAction} onClick={() => void sendControl({ action: "forward" })}><ArrowRight size={18} strokeWidth={ICON_STROKE} /></button>
-            <button type="button" aria-label="Expand browser view" disabled={!previewSource || !canControl} {...stylex.props(styles.smallIconButton)} onClick={() => setPreviewExpanded(true)}><Maximize2 size={18} strokeWidth={ICON_STROKE} /></button>
-          </div>
+          <form {...stylex.props(styles.addressBar)} onSubmit={event => {
+            event.preventDefault()
+            const url = getWebsiteUrl(address)
+            if (!url) return notify("Enter a full http:// or https:// URL.", "error")
+            void sendControl({ action: "navigate", url })
+          }}>
+            <Globe2 size={17} strokeWidth={ICON_STROKE} aria-hidden="true" />
+            <input {...stylex.props(styles.addressInput)} aria-label="Website address" value={address} inputMode="url" autoCapitalize="none" autoCorrect="off" onChange={event => setAddress(event.target.value)} />
+            <button type="submit" {...stylex.props(styles.smallIconButton)} aria-label="Go to address" disabled={!canControl || !!busyAction}><CornerDownLeft size={17} strokeWidth={ICON_STROKE} aria-hidden="true" /></button>
+          </form>
 
           <div {...stylex.props(styles.previewFrame)}>
             {previewSource && !isSelectedTabAsleep && !isSelectedTabMissing && <button
               {...controlInput}
               type="button"
-              aria-label="Control browser page"
+              aria-label="Control browser page" aria-describedby="remote-page-hint"
               {...stylex.props(styles.controlPreview)}
             ><img {...stylex.props(styles.preview)} src={previewSource} alt={`Current view of ${selectedTab.title || "browser tab"}`} draggable={false} onLoad={() => setPreviewStatus("ready")} onError={() => { setPreviewStatus("error"); setPreviewFrame(undefined) }} /></button>}
             {(isSelectedTabAsleep || isSelectedTabMissing || previewStatus !== "ready") && <PreviewMessage status={isSelectedTabMissing ? "missing" : isSelectedTabAsleep ? "asleep" : previewStatus} />}
+            {canControl && previewStatus === "ready" && <span id="remote-page-hint" {...stylex.props(styles.pageHint)}>Tap to click · Drag to scroll</span>}
+          </div>
+
+          <div {...stylex.props(styles.navigationBar)}>
+            <button type="button" {...stylex.props(styles.smallIconButton)} aria-label="Back" disabled={!canControl || !!busyAction} onClick={() => void sendControl({ action: "back" })}><ArrowLeft size={18} strokeWidth={ICON_STROKE} aria-hidden="true" /></button>
+            <button type="button" {...stylex.props(styles.smallIconButton)} aria-label="Forward" disabled={!canControl || !!busyAction} onClick={() => void sendControl({ action: "forward" })}><ArrowRight size={18} strokeWidth={ICON_STROKE} aria-hidden="true" /></button>
+            <div {...stylex.props(styles.viewActions)}>
+              {websiteUrl && <Button size="compact" nativeButton={false} render={<a href={websiteUrl} target="_blank" rel="noopener noreferrer external" />} aria-label={OPEN_IN_BROWSER_LABEL} {...stylex.props(styles.externalLink)}>
+                <ExternalLink size={16} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>Open locally</span>
+              </Button>}
+              <Button size="compact" aria-label="Expand browser view" disabled={!previewSource || !canControl} {...stylex.props(styles.expandView)} onClick={() => setPreviewExpanded(true)}><Maximize2 size={16} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>Expand</span></Button>
+            </div>
           </div>
 
           {!isPreviewExpanded && browserTypeBar}
 
-          <textarea
-            {...stylex.props(styles.textarea)}
-            value={instruction}
-            rows={3}
-            aria-label="Instructions for this tab"
-            placeholder="What should happen on this page?"
-            onChange={(event) => setInstruction(event.target.value)}
-          />
-          <Button
-            variant="primary"
-            disabled={!!busyAction || !instruction.trim() || isSelectedTabAsleep || isSelectedTabMissing || previewStatus === "asleep" || previewStatus === "missing"}
-            onClick={() => {
-              const task = instruction.trim()
-              if (!task) return
-              onStart(`Use browser tab targetId=${selectedTab.targetId} (${selectedTab.title}, ${selectedTab.url}) and follow these instructions:\n\n${task}`)
-            }}
-          >
-            <Send size={18} strokeWidth={ICON_STROKE} /> Start in chat
-          </Button>
+          <section aria-label="Ask Aside about this tab" {...stylex.props(styles.askAside)}>
+            <h3 {...stylex.props(styles.askTitle)}>Ask Aside about this tab</h3>
+            <textarea
+              {...stylex.props(styles.textarea)}
+              value={instruction}
+              rows={3}
+              aria-label="Instructions for this tab"
+              placeholder="What should happen on this page?"
+              onChange={(event) => setInstruction(event.target.value)}
+            />
+            <Button
+              variant="primary"
+              disabled={!!busyAction || !instruction.trim() || isSelectedTabAsleep || isSelectedTabMissing || previewStatus === "asleep" || previewStatus === "missing"}
+              onClick={() => {
+                const task = instruction.trim()
+                if (!task) return
+                onStart(`Use browser tab targetId=${selectedTab.targetId} (${selectedTab.title}, ${selectedTab.url}) and follow these instructions:\n\n${task}`)
+              }}
+            >
+              <Send size={18} strokeWidth={ICON_STROKE} /> Start in chat
+            </Button>
+          </section>
 
           <div {...stylex.props(styles.actionGrid)}>
             <Button disabled={!!busyAction || isSelectedTabAsleep || isSelectedTabMissing || previewStatus === "missing"} onClick={() => void runTabAction("focus")}>
@@ -633,27 +639,32 @@ const styles = stylex.create({
   tabCopy: { minWidth: 0, display: "flex", flexDirection: "column", gap: 4 },
   rowTitle: { overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflowWrap: "anywhere", fontSize: '0.9375rem', lineHeight: 1.35, fontWeight: 560 },
   rowMeta: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: tokens.muted, fontSize: '0.75rem' },
-  detail: { minHeight: 0, flex: 1, overflowY: "auto", overscrollBehavior: "contain", padding: "16px", display: "flex", flexDirection: "column", gap: 12 },
-  tabIdentity: { minWidth: 0, padding: "0 2px" },
-  tabTitle: { margin: 0, overflowWrap: "anywhere", fontSize: '1.0625rem', lineHeight: 1.35, fontWeight: 650 },
-  url: { marginTop: 3, overflowWrap: "anywhere", color: tokens.muted, fontSize: '0.75rem', lineHeight: 1.45, userSelect: "text" },
-  previewFrame: { position: "relative", minHeight: 180, maxHeight: "min(46vh, 430px)", aspectRatio: "16 / 10", display: "grid", placeItems: "center", overflow: "hidden", borderWidth: 1, borderStyle: "solid", borderColor: tokens.border, borderRadius: 16, backgroundColor: tokens.surface },
+  detail: { minHeight: 0, flex: 1, overflowY: "auto", overscrollBehavior: "contain", padding: "12px 14px 18px", display: "flex", flexDirection: "column", gap: 8 },
+  selectedHeading: { minWidth: 0, padding: "0 4px", textAlign: "center" },
+  browserCaption: { color: tokens.muted, fontSize: ".6875rem", lineHeight: 1.3 },
+  tabTitle: { margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: "1rem", lineHeight: 1.35, fontWeight: 650 },
+  previewFrame: { position: "relative", flexShrink: 0, minHeight: 154, maxHeight: "min(48dvh, 430px)", aspectRatio: "16 / 10", display: "grid", placeItems: "center", overflow: "hidden", borderWidth: 1, borderStyle: "solid", borderColor: tokens.border, borderRadius: 16, backgroundColor: tokens.surface },
+  pageHint: { position: "absolute", left: "50%", bottom: 8, transform: "translateX(-50%)", pointerEvents: "none", padding: "5px 9px", borderRadius: 8, borderWidth: 1, borderStyle: "solid", borderColor: tokens.border, whiteSpace: "nowrap", backgroundColor: tokens.canvas, color: tokens.text, fontSize: ".6875rem", lineHeight: 1.2 },
   preview: { display: "block", width: "100%", height: "100%", objectFit: "contain", backgroundColor: tokens.canvas },
   controlPreview: { width: "100%", height: "100%", minHeight: 0, padding: 0, borderWidth: 0, overflow: "hidden", backgroundColor: "transparent", touchAction: "none", overscrollBehavior: "none", cursor: "crosshair" },
   previewMessage: { display: "flex", flexDirection: "column", alignItems: "center", gap: 5, padding: 24, textAlign: "center", color: tokens.muted, fontSize: '0.8125rem' },
   previewActivity: { position: "absolute", inset: 0, display: "grid", placeItems: "center", pointerEvents: "none" },
   previewSpinner: { width: 22, height: 22, borderRadius: 999, borderWidth: 2, borderStyle: "solid", borderColor: tokens.border, borderTopColor: tokens.text, animationName: stylex.keyframes({ to: { transform: "rotate(360deg)" } }), animationDuration: "800ms", animationTimingFunction: "linear", animationIterationCount: "infinite" },
+  askAside: { display: "grid", gap: 8, marginTop: 6, paddingTop: 12, borderTopWidth: 1, borderTopStyle: "solid", borderTopColor: tokens.border },
+  askTitle: { margin: "0 2px", fontSize: ".875rem", fontWeight: 650 },
   textarea: { width: "100%", minHeight: 88, resize: "vertical", padding: "13px 14px", borderWidth: 1, borderStyle: "solid", borderColor: tokens.border, borderRadius: 14, backgroundColor: tokens.canvas, color: tokens.text, fontFamily: tokens.font, fontSize: '1rem', lineHeight: 1.45 },
   actionGrid: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 },
-  externalLink: { textDecoration: 'none' },
+  externalLink: { minHeight: 44, textDecoration: "none", "@media (max-width: 355px)": { paddingInline: 9 } },
+  expandView: { minHeight: 44, "@media (max-width: 355px)": { paddingInline: 9 } },
   listScope: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   scopeActions: { display: "flex", gap: 6, paddingRight: 10 },
-  addressBar: { display: "flex", alignItems: "center", minWidth: 0, marginTop: 6, borderRadius: 12, backgroundColor: tokens.surface, padding: "0 4px 0 10px" },
-  addressInput: { flex: 1, minWidth: 0, height: 40, padding: 0, borderWidth: 0, outline: 0, backgroundColor: "transparent", color: tokens.muted, fontFamily: tokens.font, fontSize: "0.75rem" },
-  navigationBar: { display: "flex", alignItems: "center", gap: 4 },
-  smallIconButton: { width: 40, height: 40, flexShrink: 0, display: "grid", placeItems: "center", padding: 0, borderWidth: 0, borderRadius: 12, backgroundColor: { default: "transparent", ":hover": tokens.hover }, color: tokens.text },
-  typeBar: { display: "flex", alignItems: "center", gap: 6, padding: 6, borderRadius: 14, backgroundColor: tokens.surface },
-  typeInput: { flex: 1, minWidth: 0, height: 38, padding: "0 8px", borderWidth: 0, outline: 0, backgroundColor: "transparent", color: tokens.text, fontFamily: tokens.font, fontSize: "0.875rem" },
+  addressBar: { display: "flex", alignItems: "center", minWidth: 0, flexShrink: 0, gap: 7, borderRadius: 12, backgroundColor: tokens.surface, color: tokens.muted, padding: "0 4px 0 10px" },
+  addressInput: { flex: 1, minWidth: 0, height: 40, padding: 0, borderWidth: 0, outline: 0, backgroundColor: "transparent", color: tokens.muted, fontFamily: tokens.font, fontSize: "1rem" },
+  navigationBar: { display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" },
+  viewActions: { display: "flex", alignItems: "center", gap: 5, marginLeft: "auto" },
+  smallIconButton: { width: 44, height: 44, flexShrink: 0, display: "grid", placeItems: "center", padding: 0, borderWidth: 0, borderRadius: 12, backgroundColor: { default: "transparent", ":hover": tokens.hover }, color: tokens.text },
+  typeBar: { display: "flex", alignItems: "center", gap: 4, padding: "2px 4px", borderRadius: 14, backgroundColor: tokens.surface },
+  typeInput: { flex: 1, minWidth: 0, height: 38, padding: "0 8px", borderWidth: 0, outline: 0, backgroundColor: "transparent", color: tokens.text, fontFamily: tokens.font, fontSize: "1rem" },
   previewGrid: { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8, padding: "6px 0 12px" },
   liveCard: { minWidth: 0, display: "flex", flexDirection: "column", gap: 6, padding: 6, borderWidth: 1, borderStyle: "solid", borderColor: tokens.border, borderRadius: 12, backgroundColor: tokens.surface, color: tokens.text, textAlign: "left", overflow: "hidden" },
   liveImage: { display: "block", width: "100%", aspectRatio: "16 / 10", objectFit: "cover", objectPosition: "top", borderRadius: 8, backgroundColor: tokens.canvas },
