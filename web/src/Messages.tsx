@@ -28,7 +28,7 @@ const markdownPlugins = [remarkGfm];
 type HighlightPlugins = NonNullable<MarkdownOptions['rehypePlugins']>;
 let highlightPlugins: HighlightPlugins | undefined;
 let highlightPromise: Promise<HighlightPlugins> | undefined;
-const languageFence = /(?:`{3,}|~{3,})[ \t]*[^\s`~]/;
+const languageFence = /^[^`~\r\n]*(?:`{3,}|~{3,})[ \t]*[^\s`~]/m;
 const attachmentPrompt = /^\[(?:Attached files|첨부 (?:이미지|파일))\]\n((?:- .*\n)+)(?:Inspect the attached files with the appropriate tools before replying\.|위 (?:이미지|파일)[을를][^\n]*)(?:\n\n?)?/;
 const initialLocation = { index: 'LAST', align: 'end' } as const;
 const HISTORY_PREFETCH_VIEWPORTS = 2;
