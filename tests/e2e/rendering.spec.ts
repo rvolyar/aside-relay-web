@@ -1,5 +1,16 @@
 import { test, expect, SESSION_A } from './fixture';
 
+test('syntax highlighting loads for a completed nested code block', async ({ page, mockAside }) => {
+  mockAside.messages.get(SESSION_A)!.push({
+    seq: 2, role: 'assistant', ts: Date.now(), responseId: 'code-response',
+    blocks: [{ type: 'text', text: '> ~~~typescript\n> const samples = [1, 2, 3];\n> ~~~' }],
+  });
+  await page.goto(`/c/${SESSION_A}`);
+  const code = page.getByRole('region', { name: 'typescript code' });
+  await expect(code).toContainText('const samples = [1, 2, 3];');
+  await expect(code.locator('.hljs-keyword')).toHaveText('const');
+});
+
 test('HTML visual renders in a sandbox and can switch to compact source', async ({ page, mockAside }) => {
   const visualTitle = 'Interactive workflow';
   mockAside.messages.get(SESSION_A)!.push({ seq: 2, role: 'assistant', ts: Date.now(), responseId: 'visual-response', model: 'gpt-6.1-sol', provider: 'openai-codex', blocks: [{ type: 'text', text: '```visual\n<!doctype html><html><body><h1>' + visualTitle + '</h1></body></html>\n```' }] });

@@ -1,17 +1,16 @@
-import { Children, createContext, forwardRef, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Children, createContext, forwardRef, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { HTMLAttributes, ReactNode, RefObject } from 'react';
 import { Virtuoso } from 'react-virtuoso';
 import type { VirtuosoHandle } from 'react-virtuoso';
 import * as stylex from '@stylexjs/stylex';
 import ReactMarkdown from 'react-markdown';
-import type { Components } from 'react-markdown';
+import type { Components, Options as MarkdownOptions } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { DiffView } from './LazyDiffView';
 import { looksLikeDiff } from './diff';
-import rehypeHighlight from 'rehype-highlight';
 import { Copy, Check, Code2, FileText } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
-import type { ChatMessage, UseChat } from './types';
+import type { ChatMessage, CitationSource, UseChat } from './types';
 import { tokens } from './tokens.stylex';
 import { CITATION_TITLE_PREFIX, formatCitations } from './citations';
 import { ICON_STROKE, IconButton, styles as ui } from './ui';
@@ -26,7 +25,10 @@ import { DraftCard } from './DraftCard';
 import { DRAFT_LANGUAGES, parseDraft } from './drafts';
 
 const markdownPlugins = [remarkGfm];
-const highlightPlugins = [rehypeHighlight];
+type HighlightPlugins = NonNullable<MarkdownOptions['rehypePlugins']>;
+let highlightPlugins: HighlightPlugins | undefined;
+let highlightPromise: Promise<HighlightPlugins> | undefined;
+const languageFence = /(?:`{3,}|~{3,})[ \t]*[^\s`~]/;
 const attachmentPrompt = /^\[(?:Attached files|첨부 (?:이미지|파일))\]\n((?:- .*\n)+)(?:Inspect the attached files with the appropriate tools before replying\.|위 (?:이미지|파일)[을를][^\n]*)(?:\n\n?)?/;
 const initialLocation = { index: 'LAST', align: 'end' } as const;
 const HISTORY_PREFETCH_VIEWPORTS = 2;
@@ -36,6 +38,8 @@ const HISTORY_SCROLL_REST_MS = 50;
 type HistoryAnchor = { seq: string; offset: number };
 const PREVIEW_HEIGHT = 'clamp(240px, 62svh, 560px)';
 type HistoryControls = Pick<UseChat, 'olderMessageState' | 'loadOlderMessages'>;
+type HistoryGroup = { kind: 'message'; message: ChatMessage } | { kind: 'activity'; messages: ChatMessage[] };
+type MessageGroup = HistoryGroup | { kind: 'pending' | 'live' | 'working' | 'paused' } | { kind: 'queue'; index: number };
 
 const messageListComponents = {
   Header: function ChatHistoryHeader({ context }: { context: HistoryControls }) {
@@ -55,6 +59,39 @@ function OlderMessages({ controls }: { controls: HistoryControls }) {
 
 export function messageText(message: ChatMessage) {
   return message.blocks.filter(block => block.type === 'text').map(block => block.text).join('\n');
+}
+
+function prepareHistory(messages: ChatMessage[]) {
+  const sources = new Map<string, CitationSource>();
+  const messageById = new Map<string, ChatMessage>();
+  const results = new Map<string, ChatMessage>();
+  const callIds = new Set<string>();
+  const groups: HistoryGroup[] = [];
+  let lastConversationSeq: number | undefined;
+
+  for (const message of messages) {
+    messageById.set(String(message.seq), message);
+    if (message.role === 'user' || message.role === 'assistant') lastConversationSeq = message.seq;
+    if (message.role === 'toolResult' && message.toolCallId) results.set(message.toolCallId, message);
+    for (const source of message.sources ?? []) sources.set(source.id, source);
+    for (const block of message.blocks) if (block.type === 'toolCall' && block.id) callIds.add(block.id);
+  }
+  for (const message of messages) {
+    if (message.role === 'user') { groups.push({ kind: 'message', message }); continue; }
+    if (message.role === 'toolResult' && message.toolCallId && callIds.has(message.toolCallId)) continue;
+    const textBlocks = message.blocks.filter(block => block.type === 'text' || block.type === 'image');
+    const activities = message.role === 'toolResult' || message.role === 'system' ? message.blocks : message.blocks.filter(block => block.type !== 'text' && block.type !== 'image');
+    if (activities.length) {
+      const previous = groups.at(-1);
+      const activity = { ...message, blocks: activities };
+      if (previous?.kind === 'activity') previous.messages.push(activity);
+      else groups.push({ kind: 'activity', messages: [activity] });
+    }
+    if (textBlocks.length && message.role !== 'toolResult' && message.role !== 'system') {
+      groups.push({ kind: 'message', message: { ...message, blocks: textBlocks } });
+    }
+  }
+  return { groups, lastConversationSeq, messageById, results, sources: [...sources.values()] };
 }
 
 function textContent(node: ReactNode): string {
@@ -150,10 +187,9 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
   const [initialMessageSeq, setInitialMessageSeq] = useState(messages[0]?.seq);
   if (initialMessageSeq === undefined && messages[0]) setInitialMessageSeq(messages[0].seq);
   const shouldReduceMotion = useReducedMotion();
-  const lastConversationMessage = [...messages].reverse().find(message => message.role === 'assistant' || message.role === 'user');
-  const onDraftAction = !isRunning && pendingPrompt === undefined && !chat.queuedMessages.length ? (prompt: string) => { void chat.send(prompt); } : undefined;
-  const sources = [...new Map(messages.flatMap(message => message.sources ?? []).map(source => [source.id, source])).values()];
-  const messageById = new Map(messages.map(message => [String(message.seq), message]));
+  const { groups: history, lastConversationSeq, messageById, results, sources } = useMemo(() => prepareHistory(messages), [messages]);
+  const sendDraftAction = useCallback((prompt: string) => { void chat.send(prompt); }, [chat.send]);
+  const onDraftAction = !isRunning && pendingPrompt === undefined && !chat.queuedMessages.length ? sendDraftAction : undefined;
   const { handlers, menu, selectableId } = useMessageMenu({ textForMessage: id => {
     if (liveAssistant?.streamId === id) return formatCitations({ text: liveAssistant.text, sources, isStreaming: !liveAssistant.done });
     const message = messageById.get(id);
@@ -185,30 +221,24 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
     if (pendingPrompt !== undefined || chat.queuedMessages.length > queueCountRef.current) { isFollowingRef.current = true; listRef.current?.scrollToIndex(initialLocation); }
     queueCountRef.current = chat.queuedMessages.length;
   }, [pendingPrompt, chat.queuedMessages.length, listRef]);
-  const results = new Map(messages.flatMap(message => message.role === 'toolResult' && message.toolCallId ? [[message.toolCallId, message] as const] : []));
-  const callIds = new Set(messages.flatMap(message => message.blocks.flatMap(block => block.type === 'toolCall' && block.id ? [block.id] : [])));
-  const groups: ({ kind: 'message'; message: ChatMessage } | { kind: 'activity'; messages: ChatMessage[] } | { kind: 'pending' | 'live' | 'working' | 'paused' } | { kind: 'queue'; index: number })[] = [];
-  messages.forEach(message => {
-    if (message.role === 'user') { groups.push({ kind: 'message', message }); return; }
-    if (message.role === 'toolResult' && message.toolCallId && callIds.has(message.toolCallId)) return;
-    const textBlocks = message.blocks.filter(block => block.type === 'text' || block.type === 'image');
-    const activities = message.role === 'toolResult' || message.role === 'system' ? message.blocks : message.blocks.filter(block => block.type !== 'text' && block.type !== 'image');
-    if (activities.length) {
-      const previous = groups.at(-1); const activity = { ...message, blocks: activities };
-      if (previous?.kind === 'activity') previous.messages.push(activity); else groups.push({ kind: 'activity', messages: [activity] });
-    }
-    if (textBlocks.length && message.role !== 'toolResult' && message.role !== 'system') groups.push({ kind: 'message', message: { ...message, blocks: textBlocks } });
-  });
-  if (pendingPrompt !== undefined) groups.push({ kind: 'pending' });
-  if (liveAssistant?.text) groups.push({ kind: 'live' });
-  else if (isRunning) groups.push({ kind: 'working' });
-  chat.queuedMessages.forEach((_, index) => groups.push({ kind: 'queue', index }));
-  if (chat.isQueuePaused) groups.push({ kind: 'paused' });
+  const hasPendingPrompt = pendingPrompt !== undefined;
+  const hasLiveAssistant = Boolean(liveAssistant?.text);
+  const queuedCount = chat.queuedMessages.length;
+  const { isQueuePaused } = chat;
+  const groups = useMemo(() => {
+    const rows: MessageGroup[] = [...history];
+    if (hasPendingPrompt) rows.push({ kind: 'pending' });
+    if (hasLiveAssistant) rows.push({ kind: 'live' });
+    else if (isRunning) rows.push({ kind: 'working' });
+    for (let index = 0; index < queuedCount; index++) rows.push({ kind: 'queue', index });
+    if (isQueuePaused) rows.push({ kind: 'paused' });
+    return rows;
+  }, [history, hasPendingPrompt, hasLiveAssistant, isRunning, queuedCount, isQueuePaused]);
   const initialSeq = initialMessageSeq ?? 0;
-  const prependedGroups = groups.filter(group => {
-    const lastSeq = group.kind === 'message' ? group.message.seq : group.kind === 'activity' ? group.messages.at(-1)?.seq : undefined;
+  const prependedGroups = useMemo(() => history.filter(group => {
+    const lastSeq = group.kind === 'message' ? group.message.seq : group.messages.at(-1)?.seq;
     return lastSeq !== undefined && lastSeq < initialSeq;
-  }).length;
+  }).length, [history, initialSeq]);
   // One log entry can produce both an activity group and a message row.
   const firstItemIndex = 2 * initialSeq + 1 - prependedGroups;
   const historyControls = { olderMessageState: chat.olderMessageState, loadOlderMessages: loadOlderHistory };
@@ -297,7 +327,7 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
         onAtBottomChange(isAtBottom);
       }} followOutput={false} totalListHeightChanged={followLatest} style={{ height: '100%' }}
       computeItemKey={(_, group) => group.kind === 'message' ? group.message.responseId ?? 'message-' + group.message.seq : group.kind === 'activity' ? 'activity-' + group.messages[0].seq : group.kind === 'queue' ? chat.queuedMessages[group.index].id : group.kind === 'live' ? liveAssistant?.responseId ?? liveAssistant?.streamId ?? 'live' : group.kind}
-      itemContent={(_, group) => <div {...stylex.props(styles.row, group.kind === 'activity' && styles.activityRow)}>{renderGroup(group)}</div>} />
+      itemContent={(index, group) => <div {...stylex.props(styles.row, group.kind === 'activity' && styles.activityRow)}>{renderGroup(group, index - firstItemIndex)}</div>} />
     {menu}
     {isNavigatingTurns && <Dialog title="Jump to turn" onClose={() => setNavigatingTurns(false)} disablePointerDismissal>
       <div {...stylex.props(styles.turnList)}><OlderMessages controls={historyControls} />
@@ -322,7 +352,7 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
     });
   }
 
-  function renderGroup(group: typeof groups[number]) {
+  function renderGroup(group: MessageGroup, turnIndex: number) {
     if (group.kind === 'activity') return <Activity messages={group.messages} results={results} onZoom={onZoom} expanded={expanded} onExpandedChange={changeExpanded} onOpenSession={onOpenSession} agentIds={agentIds} />;
     if (group.kind === 'pending') return <article aria-label="Sending message" {...stylex.props(styles.message, styles.user)}>{chat.pendingAttachments.map(attachment => attachment.mime.startsWith('image/') ? <img key={attachment.id} src={attachment.url} alt={attachment.name} {...stylex.props(styles.image)} /> : <a key={attachment.id} href={attachment.url} target="_blank" rel="noopener noreferrer" {...stylex.props(styles.fileAttachment)}><FileText size={20} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>{attachment.name}</span></a>)}<div {...stylex.props(styles.userText)}>{pendingPrompt}</div></article>;
     if (group.kind === 'live' && liveAssistant) return <article data-message-id={liveAssistant.streamId} data-message-role="assistant" data-selectable={selectableId === liveAssistant.streamId} tabIndex={0} aria-haspopup="menu" aria-keyshortcuts="Shift+F10" aria-label="Response" aria-busy={!liveAssistant.done} data-streaming={!liveAssistant.done} {...stylex.props(styles.message)}><ResponseMarkdown text={formatCitations({ text: liveAssistant.text, sources, isStreaming: !liveAssistant.done })} sessionId={chat.sessionId} isStreaming={!liveAssistant.done} notify={notify} onZoom={onZoom} onAction={liveAssistant.done ? onDraftAction : undefined} /></article>;
@@ -338,17 +368,32 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
     const attachmentMatch = raw.match(attachmentPrompt);
     const text = message.role === 'user' ? attachmentMatch ? raw.slice(attachmentMatch[0].length) : raw : formatCitations({ text: raw, sources });
     const attachments = attachmentMatch ? attachmentMatch[1].trim().split('\n').flatMap(line => { const match = line.match(/^- (.*) → (.+\/([^/]+))$/); return match ? [{ name: match[1], src: '/api/upload/' + encodeURIComponent(match[3]) }] : []; }) : [];
-    return <article key={message.seq} data-message-id={message.seq} data-message-role={message.role} data-turn-index={groups.indexOf(group)} data-selectable={selectableId === String(message.seq)} tabIndex={text ? 0 : undefined} aria-haspopup={text ? 'menu' : undefined} aria-keyshortcuts={text ? 'Shift+F10' : undefined} aria-label={message.role === 'user' ? 'Your message' : 'Response'} {...stylex.props(styles.message, message.role === 'user' && styles.user)}>
+    return <article key={message.seq} data-message-id={message.seq} data-message-role={message.role} data-turn-index={turnIndex} data-selectable={selectableId === String(message.seq)} tabIndex={text ? 0 : undefined} aria-haspopup={text ? 'menu' : undefined} aria-keyshortcuts={text ? 'Shift+F10' : undefined} aria-label={message.role === 'user' ? 'Your message' : 'Response'} {...stylex.props(styles.message, message.role === 'user' && styles.user)}>
       {attachments.map(attachment => /\.(?:png|jpe?g|gif|webp|avif)$/i.test(attachment.src) ? <button key={attachment.src} {...stylex.props(styles.imageButton)} onClick={() => onZoom(attachment.src)}><img src={attachment.src} alt={attachment.name} {...stylex.props(styles.image)} /></button> : <a key={attachment.src} href={attachment.src} target="_blank" rel="noopener noreferrer" {...stylex.props(styles.fileAttachment)}><FileText size={20} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>{attachment.name}</span></a>)}
-      {message.role === 'user' ? <div {...stylex.props(styles.userText)}>{text}</div> : <ResponseMarkdown text={text} sessionId={chat.sessionId} notify={notify} onZoom={onZoom} onAction={!liveAssistant?.text && message.seq === lastConversationMessage?.seq ? onDraftAction : undefined} />}
+      {message.role === 'user' ? <div {...stylex.props(styles.userText)}>{text}</div> : <ResponseMarkdown text={text} sessionId={chat.sessionId} notify={notify} onZoom={onZoom} onAction={!hasLiveAssistant && message.seq === lastConversationSeq ? onDraftAction : undefined} />}
       {message.blocks.filter(block => block.type === 'image').map((block, index) => block.type === 'image' ? <button key={index} {...stylex.props(styles.imageButton)} onClick={() => onZoom('/api/media/' + block.mediaId)}><img src={'/api/media/' + block.mediaId} alt="Attachment" loading="lazy" {...stylex.props(styles.image)} /></button> : undefined)}
     </article>;
   }
 }
 
-function ResponseMarkdown({ text, sessionId, notify, onZoom, onAction, isStreaming = false }: { text: string; sessionId?: string; notify: (text: string, kind?: 'success' | 'error') => void; onZoom: (src: string) => void; onAction?: (text: string) => void; isStreaming?: boolean }) {
-  return <MarkdownContext value={{ text, sessionId, notify, onZoom, onAction, isStreaming }}><div className="markdown"><ReactMarkdown remarkPlugins={markdownPlugins} rehypePlugins={highlightPlugins} components={markdownComponents}>{text}</ReactMarkdown></div></MarkdownContext>;
-}
+const ResponseMarkdown = memo(function ResponseMarkdown({ text, sessionId, notify, onZoom, onAction, isStreaming = false }: { text: string; sessionId?: string; notify: (text: string, kind?: 'success' | 'error') => void; onZoom: (src: string) => void; onAction?: (text: string) => void; isStreaming?: boolean }) {
+  const shouldHighlight = !isStreaming && languageFence.test(text);
+  const [plugins, setPlugins] = useState(() => highlightPlugins);
+  useEffect(() => {
+    if (!shouldHighlight || plugins) return;
+    let current = true;
+    highlightPromise ??= import('rehype-highlight').then(({ default: highlight }) => {
+      // The highlight registry is identical across replies. Reuse its transform.
+      const transform = highlight();
+      return highlightPlugins = [() => transform];
+    }).catch(error => { highlightPromise = undefined; throw error; });
+    void highlightPromise.then(value => { if (current) setPlugins(value); }).catch(() => {
+      // Code stays readable if its enhancement fails to load.
+    });
+    return () => { current = false; };
+  }, [shouldHighlight, plugins]);
+  return <MarkdownContext value={{ text, sessionId, notify, onZoom, onAction, isStreaming }}><div className="markdown"><ReactMarkdown remarkPlugins={markdownPlugins} rehypePlugins={shouldHighlight ? plugins : undefined} components={markdownComponents}>{text}</ReactMarkdown></div></MarkdownContext>;
+});
 
 const MarkdownContext = createContext<{ text: string; sessionId?: string; isStreaming: boolean; notify: (text: string, kind?: 'success' | 'error') => void; onZoom: (src: string) => void; onAction?: (text: string) => void }>({ text: '', isStreaming: false, notify: () => {}, onZoom: () => {} });
 const markdownComponents: Components = {
