@@ -8,8 +8,8 @@ import type { Components, Options as MarkdownOptions } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { DiffView } from './LazyDiffView';
 import { looksLikeDiff } from './diff';
-import { Copy, Check, Code2, FileText } from 'lucide-react';
-import { motion, useReducedMotion } from 'motion/react';
+import { ArrowDown, Copy, Check, Code2, FileText } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import type { ChatMessage, CitationSource, UseChat } from './types';
 import { tokens } from './tokens.stylex';
 import { CITATION_TITLE_PREFIX, formatCitations } from './citations';
@@ -38,7 +38,7 @@ const HISTORY_SCROLL_IDLE_MS = 130;
 type HistoryAnchor = { seq: string; offset: number };
 const PREVIEW_HEIGHT = 'clamp(240px, 62svh, 560px)';
 type HistoryControls = Pick<UseChat, 'olderMessageState' | 'loadOlderMessages'>;
-type MessageListContext = HistoryControls & { firstItemIndex: number; stabilizeScroll: boolean };
+type MessageListContext = HistoryControls & { firstItemIndex: number; stabilizeScroll: boolean; showJump: boolean };
 type HistoryGroup = { kind: 'message'; message: ChatMessage } | { kind: 'activity'; messages: ChatMessage[] };
 type MessageGroup = HistoryGroup | { kind: 'pending' | 'live' | 'working' | 'paused' } | { kind: 'queue'; index: number };
 
@@ -97,9 +97,20 @@ const messageListComponents = {
   Header: function ChatHistoryHeader({ context }: { context: HistoryControls }) {
     return <div {...stylex.props(styles.conversationStart)}><OlderMessages controls={context} /></div>;
   },
-  Scroller: forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(function ChatScroller({ style, ...props }, ref) {
-  return <div {...props} ref={ref} id="chatScroll" role="region" aria-label="Conversation" tabIndex={0} style={style} {...stylex.props(styles.scroller)} />;
-}) };
+  Scroller: forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement> & { context?: MessageListContext }>(function ChatScroller({ style, context, children, ...props }, ref) {
+    return <div {...props} ref={ref} id="chatScroll" role="region" aria-label="Conversation" tabIndex={0} style={style} {...stylex.props(styles.scroller)}>
+      <div {...stylex.props(styles.jumpAnchor)}>
+        <AnimatePresence>{context?.showJump && <motion.button key="jump" aria-label="Scroll to latest message" {...stylex.props(styles.jump, ui.glass)}
+          initial={{ opacity: 0, scale: .86, y: 8 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: .9, y: 6 }}
+          transition={{ duration: .16 }} whileTap={{ scale: .9 }} onClick={event => {
+            const scroller = event.currentTarget.closest<HTMLElement>('#chatScroll');
+            if (scroller) scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'instant' });
+          }}><ArrowDown size={19} strokeWidth={ICON_STROKE} /></motion.button>}</AnimatePresence>
+      </div>
+      {children}
+    </div>;
+  }),
+};
 
 function OlderMessages({ controls }: { controls: HistoryControls }) {
   const { olderMessageState, loadOlderMessages } = controls;
@@ -277,13 +288,14 @@ function Diagram({ source, notify }: { source: string; notify: (text: string, ki
   </div>;
 }
 
-export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOpenSession, onComposeContext, onAskSidechat, agentIds, stabilizeScroll }: {
+export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOpenSession, onComposeContext, onAskSidechat, agentIds, stabilizeScroll, showJump }: {
   chat: UseChat; listRef: RefObject<VirtuosoHandle | null>; onAtBottomChange: (isAtBottom: boolean) => void; notify: (text: string, kind?: 'success' | 'error') => void; onZoom: (src: string) => void;
   onOpenSession: (sessionId: string) => void;
   onComposeContext: (context: { messageId: string; text: string }) => void;
   onAskSidechat: (context: { messageId: string; text: string }) => void;
   agentIds?: string[];
   stabilizeScroll: boolean;
+  showJump: boolean;
 }) {
   const { messages, pendingPrompt, liveAssistant, isRunning } = chat;
   const [isNavigatingTurns, setNavigatingTurns] = useState(false);
@@ -345,7 +357,7 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
   }).length, [history, initialSeq]);
   // One log entry can produce both an activity group and a message row.
   const firstItemIndex = 2 * initialSeq + 1 - prependedGroups;
-  const historyControls: MessageListContext = { olderMessageState: chat.olderMessageState, loadOlderMessages: loadOlderHistory, firstItemIndex, stabilizeScroll };
+  const historyControls: MessageListContext = { olderMessageState: chat.olderMessageState, loadOlderMessages: loadOlderHistory, firstItemIndex, stabilizeScroll, showJump };
 
   useLayoutEffect(() => {
     const anchor = historyAnchorRef.current;
@@ -567,6 +579,9 @@ const styles = stylex.create({
   turnList: { display: 'flex', flexDirection: 'column', maxHeight: '55svh', overflowY: 'auto', gap: 6 },
   turnButton: { textAlign: 'left', padding: '10px 12px', borderWidth: 0, borderRadius: 12, backgroundColor: tokens.surface, color: tokens.text, fontSize: '.875rem', lineHeight: 1.45, overflowWrap: 'anywhere', cursor: 'pointer' },
   messages: { height: '100%', width: '100%', minWidth: 0 },
+  // Keep swipes that start on the floating button in the native scroll container.
+  jumpAnchor: { position: 'sticky', top: '100%', height: 0, zIndex: 1, pointerEvents: 'none' },
+  jump: { position: 'absolute', pointerEvents: 'auto', left: '50%', marginLeft: -20, bottom: 10, width: 40, height: 40, borderRadius: '50%', borderWidth: 1, borderStyle: 'solid', borderColor: tokens.border, backgroundColor: tokens.canvas, color: tokens.text, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 2px 6px rgb(0 0 0 / .06)' },
   scroller: { overflowX: 'hidden', overflowAnchor: 'none', overscrollBehaviorY: 'contain', scrollbarWidth: 'thin' },
   row: { display: 'flex', flexDirection: 'column', width: '100%', minWidth: 0, maxWidth: 736, margin: '0 auto', padding: '0 max(20px, env(safe-area-inset-right)) 14px max(20px, env(safe-area-inset-left))', alignItems: 'stretch' },
   activityRow: { paddingBottom: 4 },

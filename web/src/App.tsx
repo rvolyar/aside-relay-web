@@ -3,7 +3,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { createPortal } from 'react-dom';
 import type { VirtuosoHandle } from 'react-virtuoso';
 import * as stylex from '@stylexjs/stylex';
-import { ArrowDown, Check, CircleAlert, Ellipsis, Menu, SquarePen, X } from 'lucide-react';
+import { Check, CircleAlert, Ellipsis, Menu, SquarePen, X } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion, usePresence, useReducedMotion } from 'motion/react';
 import { useChat } from './chat';
 import { isRecord } from './responses';
@@ -271,7 +271,11 @@ export function App() {
     const viewport = window.visualViewport;
     if (!viewport) return;
     let expandedHeight = window.innerHeight;
+    let restingViewportHeight = viewport.height;
     let viewportWidth = window.innerWidth;
+    let keyboardOpen = false;
+    let blurTimer = 0;
+    let lastLayout: { height: number; top: number; accessory: boolean } | undefined;
     let frame = 0;
     let settleTimers: number[] = [];
     const resize = () => {
@@ -279,10 +283,24 @@ export function App() {
       if (!root) return;
       const hasDraftFocus = document.activeElement?.id === 'draft';
       const layoutHeight = Math.max(window.innerHeight, document.documentElement.clientHeight);
-      if (window.innerWidth !== viewportWidth) { expandedHeight = layoutHeight; viewportWidth = window.innerWidth; }
+      if (window.innerWidth !== viewportWidth) {
+        expandedHeight = layoutHeight;
+        restingViewportHeight = layoutHeight;
+        viewportWidth = window.innerWidth;
+        keyboardOpen = false;
+      }
       else expandedHeight = Math.max(expandedHeight, layoutHeight);
       const hasMobileDraftFocus = hasDraftFocus && matchMedia('(pointer: coarse)').matches;
-      const isKeyboardVisible = hasMobileDraftFocus && expandedHeight - viewport.height > 150;
+      if (!hasMobileDraftFocus && !keyboardOpen) restingViewportHeight = viewport.height;
+      // iOS can blur the field before the keyboard finishes releasing the viewport.
+      const occludedHeight = expandedHeight - viewport.height;
+      const isKeyboardVisible = hasMobileDraftFocus ? occludedHeight > 150 : keyboardOpen && viewport.height < restingViewportHeight - 1;
+      keyboardOpen = isKeyboardVisible;
+      const height = isKeyboardVisible ? viewport.height : 0;
+      const top = isKeyboardVisible ? viewport.offsetTop : 0;
+      const accessory = hasMobileDraftFocus && !isKeyboardVisible;
+      if (lastLayout?.height === height && lastLayout.top === top && lastLayout.accessory === accessory) return;
+      lastLayout = { height, top, accessory };
       setKeyboardSize(!isKeyboardVisible ? 'closed' : viewport.height < 280 ? 'compact' : 'normal');
       if (isKeyboardVisible) {
         root.style.height = viewport.height + 'px';
@@ -296,7 +314,7 @@ export function App() {
       root.style.setProperty('--workspace-tools-display', isKeyboardVisible && viewport.height < 320 ? 'none' : 'flex');
       if (isKeyboardVisible) root.style.setProperty('--composer-bottom-padding', '6px');
       // iOS can show its hardware-keyboard toolbar without resizing the visual viewport.
-      else if (hasMobileDraftFocus) root.style.setProperty('--composer-bottom-padding', 'max(64px, env(safe-area-inset-bottom))');
+      else if (accessory) root.style.setProperty('--composer-bottom-padding', 'max(64px, env(safe-area-inset-bottom))');
       else root.style.removeProperty('--composer-bottom-padding');
     };
     const scheduleResize = () => {
@@ -305,18 +323,27 @@ export function App() {
       settleTimers.forEach(window.clearTimeout);
       settleTimers = [100, 350].map(delay => window.setTimeout(resize, delay));
     };
+    const onFocusOut = (event: FocusEvent) => {
+      if (!(event.target instanceof HTMLElement) || event.target.id !== 'draft') return;
+      scheduleResize();
+      // Some iOS versions leave the old viewport dimensions in place after dismissal.
+      window.clearTimeout(blurTimer);
+      blurTimer = window.setTimeout(() => {
+        if (document.activeElement?.id !== 'draft') { keyboardOpen = false; resize(); }
+      }, 500);
+    };
     const onVisibilityChange = () => { if (document.visibilityState === 'visible') scheduleResize(); };
     resize(); viewport.addEventListener('resize', scheduleResize); viewport.addEventListener('scroll', scheduleResize);
     window.addEventListener('resize', scheduleResize); window.addEventListener('orientationchange', scheduleResize);
     window.addEventListener('focus', scheduleResize); window.addEventListener('pageshow', scheduleResize);
-    document.addEventListener('focusin', scheduleResize); document.addEventListener('focusout', scheduleResize); document.addEventListener('input', scheduleResize);
+    document.addEventListener('focusin', scheduleResize); document.addEventListener('focusout', onFocusOut); document.addEventListener('input', scheduleResize);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
-      cancelAnimationFrame(frame); settleTimers.forEach(window.clearTimeout);
+      cancelAnimationFrame(frame); settleTimers.forEach(window.clearTimeout); window.clearTimeout(blurTimer);
       viewport.removeEventListener('resize', scheduleResize); viewport.removeEventListener('scroll', scheduleResize);
       window.removeEventListener('resize', scheduleResize); window.removeEventListener('orientationchange', scheduleResize);
       window.removeEventListener('focus', scheduleResize); window.removeEventListener('pageshow', scheduleResize);
-      document.removeEventListener('focusin', scheduleResize); document.removeEventListener('focusout', scheduleResize); document.removeEventListener('input', scheduleResize);
+      document.removeEventListener('focusin', scheduleResize); document.removeEventListener('focusout', onFocusOut); document.removeEventListener('input', scheduleResize);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);
@@ -345,11 +372,7 @@ export function App() {
       {chat.authError && <div role="alert" {...stylex.props(styles.notice)}><span>Connect to load your conversations.</span><button {...stylex.props(styles.noticeAction)} onClick={() => openPanel('settings')}>Settings</button></div>}
       {isReconnecting && suspensionTitle && <div role="status" className="sr-only">Reconnecting…</div>}
       <div {...stylex.props(styles.scrollRegion)}>
-        {chat.isOpening || !chat.isReady ? <ConversationLoading /> : chat.messages.length || chat.pendingPrompt !== undefined || chat.isRunning || chat.liveAssistant?.text ? <Suspense fallback={<ConversationLoading />}><Messages key={chat.sessionId} chat={chat} stabilizeScroll={isMobileLayout} listRef={listRef} onAtBottomChange={changeAtBottom} notify={notify} onZoom={setZoom} onOpenSession={openSession} onComposeContext={composeContext} onAskSidechat={askSidechat} agentIds={workspaceState?.sessionId === chat.sessionId ? workspaceState?.agents.map(agent => agent.id) : undefined} /></Suspense> : <div {...stylex.props(styles.empty)}><h1 {...stylex.props(styles.emptyTitle)}>What’s on your mind?</h1></div>}
-        <AnimatePresence>{canJump && !chat.isOpening && keyboardSize !== 'compact' && <motion.button key="jump" aria-label="Scroll to latest message" {...stylex.props(styles.jump, ui.glass)} initial={{ opacity: 0, scale: .86, y: 8 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: .9, y: 6 }} transition={{ duration: .16 }} whileTap={{ scale: .9 }} onClick={() => {
-          const scroller = document.getElementById('chatScroll');
-          if (scroller) listRef.current?.scrollTo({ top: scroller.scrollHeight, behavior: 'instant' });
-        }}><ArrowDown size={19} strokeWidth={ICON_STROKE} /></motion.button>}</AnimatePresence>
+        {chat.isOpening || !chat.isReady ? <ConversationLoading /> : chat.messages.length || chat.pendingPrompt !== undefined || chat.isRunning || chat.liveAssistant?.text ? <Suspense fallback={<ConversationLoading />}><Messages key={chat.sessionId} chat={chat} stabilizeScroll={isMobileLayout} showJump={canJump && keyboardSize !== 'compact'} listRef={listRef} onAtBottomChange={changeAtBottom} notify={notify} onZoom={setZoom} onOpenSession={openSession} onComposeContext={composeContext} onAskSidechat={askSidechat} agentIds={workspaceState?.sessionId === chat.sessionId ? workspaceState?.agents.map(agent => agent.id) : undefined} /></Suspense> : <div {...stylex.props(styles.empty)}><h1 {...stylex.props(styles.emptyTitle)}>What’s on your mind?</h1></div>}
         {!isMobileLayout && browserPreview}
       </div>
       {isMobileLayout && browserPreview}
@@ -470,7 +493,6 @@ const styles = stylex.create({
   conversationLoading: { display: 'flex', height: '100%', alignItems: 'flex-end', padding: '20px max(20px, env(safe-area-inset-right)) 20px max(20px, env(safe-area-inset-left))', minWidth: 0 },
   messageSkeleton: { display: 'flex', flexDirection: 'column', gap: 12, width: '100%', maxWidth: 736, margin: '0 auto' },
   skeletonLine: { height: 12, borderRadius: 6, backgroundColor: tokens.bubble },
-  jump: { position: 'absolute', left: '50%', marginLeft: -20, bottom: 10, width: 40, height: 40, borderRadius: '50%', borderWidth: 1, borderStyle: 'solid', borderColor: tokens.border, backgroundColor: tokens.canvas, color: tokens.text, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 2px 6px rgb(0 0 0 / .06)' },
   notice: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, margin: '0 16px', padding: '10px 14px', borderRadius: 14, backgroundColor: tokens.surface, fontSize: '0.8125rem', lineHeight: 1.5, flexShrink: 0 },
   noticeAction: { backgroundColor: 'transparent', color: tokens.text, borderWidth: 0, minHeight: 32, fontSize: '0.8125rem', textDecoration: 'underline' },
   drawer: { display: 'block', position: 'fixed', inset: 0, padding: 0, margin: 0, borderWidth: 0, backgroundColor: 'transparent', width: '100%', height: '100dvh', maxWidth: '100%', maxHeight: 'none', overflow: 'hidden' },

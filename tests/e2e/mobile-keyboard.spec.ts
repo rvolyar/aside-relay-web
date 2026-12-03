@@ -60,11 +60,15 @@ test.beforeEach(async ({ page }, testInfo) => {
       snapshot() { return { ...values }; },
     };
   });
-  await page.goto(`/c/${SESSION_A}`);
-  await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible();
 });
 
+async function openChat(page: Page) {
+  await page.goto(`/c/${SESSION_A}`);
+  await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible();
+}
+
 test('keyboard panning keeps the fixed header and composer inside the visible viewport', async ({ page }) => {
+  await openChat(page);
   const screen = requiredViewport(page);
   const draft = page.getByRole('textbox', { name: 'Message' });
   await draft.fill('Draft survives keyboard geometry changes');
@@ -87,6 +91,7 @@ test('keyboard panning keeps the fixed header and composer inside the visible vi
 });
 
 test('stale visual viewport values cannot displace the shell after a portrait landscape round trip', async ({ page }) => {
+  await openChat(page);
   const portrait = requiredViewport(page);
   const draft = page.getByRole('textbox', { name: 'Message' });
   await draft.fill('Rotation draft');
@@ -111,6 +116,7 @@ test('stale visual viewport values cannot displace the shell after a portrait la
 });
 
 test('a viewport correction that settles after 100ms is reconciled without another viewport event', async ({ page }) => {
+  await openChat(page);
   const screen = requiredViewport(page);
   const draft = page.getByRole('textbox', { name: 'Message' });
   await draft.fill('Late viewport draft');
@@ -138,6 +144,7 @@ test('a viewport correction that settles after 100ms is reconciled without anoth
 });
 
 test('app return signals recover stale geometry across repeated keyboard and rotation cycles', async ({ page, mockAside }) => {
+  await openChat(page);
   const portrait = requiredViewport(page);
   const landscape = { width: portrait.height, height: portrait.width };
   const draft = page.getByRole('textbox', { name: 'Message' });
@@ -188,6 +195,79 @@ test('app return signals recover stale geometry across repeated keyboard and rot
   expect(mockAside.socketMessages.filter(message => message.op === 'run' || message.op === 'continue')).toEqual([]);
 });
 
+test('typing, scrolling to the latest reply, and closing the keyboard keep the draft in view', async ({ page, mockAside }) => {
+  const screen = requiredViewport(page);
+  const messages = mockAside.messages.get(SESSION_A)!;
+  for (let seq = 2; seq < 100; seq++) {
+    const extraLine = seq % 7 === 0 ? '\n\n' + 'A longer response wraps over several lines. '.repeat(12) : '';
+    messages.push({ seq, role: seq % 2 ? 'assistant' : 'user', ts: 1780000000000 + seq,
+      blocks: [{ type: 'text', text: `Typing scroll turn ${seq}${extraLine}` }] });
+  }
+  await openChat(page);
+  const scroller = page.locator('#chatScroll');
+  const draft = page.getByRole('textbox', { name: 'Message' });
+  await expect(scroller.getByText('Typing scroll turn 99', { exact: true })).toBeVisible();
+  await draft.blur();
+  const bottomGap = () => scroller.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+  await expect.poll(bottomGap).toBeLessThanOrEqual(3);
+  await scroller.evaluate(el => {
+    el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -220 }));
+    el.scrollBy({ top: -el.clientHeight * 2, behavior: 'instant' });
+  });
+  await expect.poll(bottomGap).toBeGreaterThan(screen.height);
+
+  await draft.tap();
+  const keyboard = { width: screen.width, height: screen.height - 292, offsetTop: 36,
+    innerHeight: screen.height, layoutHeight: screen.height };
+  await setViewport(page, keyboard);
+  const visibleBottom = keyboard.offsetTop + keyboard.height;
+  await expectKeyboardLayout(page, keyboard.offsetTop, visibleBottom);
+  await draft.fill('An unsent draft while reading the replies');
+  await expect.poll(bottomGap).toBeGreaterThan(screen.height);
+
+  const scroll = await scroller.evaluate(el => new Promise<{ maxReversal: number; distance: number }>(resolve => {
+    const start = el.scrollTop;
+    let previous = start;
+    let maxReversal = 0;
+    let frame = 0;
+    function step() {
+      maxReversal = Math.max(maxReversal, previous - el.scrollTop);
+      previous = el.scrollTop;
+      if (++frame > 28) { resolve({ maxReversal, distance: previous - start }); return; }
+      el.scrollBy({ top: 80, behavior: 'instant' });
+      requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  }));
+  expect(scroll.distance).toBeGreaterThan(screen.height);
+  expect(scroll.maxReversal).toBeLessThanOrEqual(4);
+  await expect.poll(bottomGap).toBeLessThanOrEqual(3);
+  await expect(draft).toBeFocused();
+  await expect(draft).toHaveValue('An unsent draft while reading the replies');
+
+  // Focus can leave before iOS reports that the keyboard has finished closing.
+  await draft.blur();
+  await page.evaluate(() => new Promise<void>(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))));
+  await expectKeyboardLayout(page, keyboard.offsetTop, visibleBottom);
+  const closing = { ...keyboard, height: screen.height - 92, offsetTop: 12 };
+  await setViewport(page, closing);
+  await expectKeyboardLayout(page, closing.offsetTop, closing.offsetTop + closing.height);
+  await setViewport(page, { ...keyboard, height: screen.height, offsetTop: 0 });
+  await expectKeyboardLayout(page, 0, screen.height);
+  await expect.poll(bottomGap).toBeLessThanOrEqual(3);
+
+  await draft.tap();
+  await setViewport(page, keyboard);
+  await expectKeyboardLayout(page, keyboard.offsetTop, visibleBottom);
+  await draft.blur();
+  // A stale keyboard viewport must not leave the composer stuck if the final resize never arrives.
+  await expect.poll(() => composerBottom(page), { timeout: 1500 }).toBe(screen.height);
+  await expect.poll(bottomGap).toBeLessThanOrEqual(3);
+  await expect(draft).toHaveValue('An unsent draft while reading the replies');
+  expect(mockAside.socketMessages.filter(message => message.op === 'run' || message.op === 'continue')).toEqual([]);
+});
+
 function requiredViewport(page: Page) {
   const viewport = page.viewportSize();
   if (!viewport) throw new Error('A fixed mobile viewport is required.');
@@ -223,6 +303,7 @@ async function shellBounds(page: Page) {
 }
 
 test('one tap sends while the iOS input toolbar is present without a viewport resize', async ({ page, mockAside }) => {
+  await openChat(page);
   const screen = requiredViewport(page);
   const draft = page.getByRole('textbox', { name: 'Message' });
   await draft.fill('Send above the input toolbar');

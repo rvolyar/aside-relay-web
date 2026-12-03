@@ -5,7 +5,7 @@ const { viewport, userAgent, deviceScaleFactor } = devices['iPhone 13'];
 // Playwright's WebKit wheel requires isMobile:false. Keep the phone viewport and UA.
 test.use({ viewport, userAgent, deviceScaleFactor, hasTouch: true, isMobile: false });
 
-test('mixed-height messages stay steady during older and newer gestures', async ({ page, context, browserName, mockAside }) => {
+test('mixed-height messages stay steady while reading and composing', async ({ page, context, browserName, mockAside }) => {
   test.setTimeout(45_000);
   mockAside.tabs = [];
   const tallTable = '\n\n| Item | Details |\n|---|---|\n' + Array.from({ length: 5 }, (_, index) =>
@@ -29,7 +29,36 @@ test('mixed-height messages stay steady during older and newer gestures', async 
   if (cdp) await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
 
   const shifts: { backward: number; forward: number; travel: number }[] = [];
-  for (const direction of [...Array<number>(12).fill(1), ...Array<number>(4).fill(-1)]) {
+  const draft = page.getByRole('textbox', { name: 'Message' });
+  const pendingDraft = 'An unsent draft during the scroll gesture';
+  const directions = [...Array<number>(12).fill(1), ...Array<number>(8).fill(-1)];
+  let gestureBox = box;
+  for (const [index, direction] of directions.entries()) {
+    if (index === 16) {
+      await scroller.evaluate(el => {
+        const latest = el.scrollHeight - el.clientHeight;
+        if (latest - el.scrollTop < 5000) el.scrollTo({ top: Math.max(0, latest - 5000), behavior: 'instant' });
+      });
+      await draft.tap();
+      await draft.fill(pendingDraft);
+      await expect(draft).toBeFocused();
+      const focusedBox = await scroller.boundingBox();
+      if (!focusedBox) throw new Error('Conversation scroller is missing while the draft is focused.');
+      gestureBox = focusedBox;
+    }
+    let gestureX = x;
+    let startY = gestureBox.y + gestureBox.height * (.5 - direction * .39);
+    const endY = gestureBox.y + gestureBox.height * (.5 + direction * .39);
+    if (index >= 16) {
+      // A drag across the floating arrow must still scroll the transcript when the draft is focused.
+      const jump = page.getByRole('button', { name: 'Scroll to latest message' });
+      await expect(jump).toBeVisible();
+      const jumpBox = await jump.boundingBox();
+      if (!jumpBox) throw new Error('Jump to latest button is missing.');
+      gestureX = Math.round(jumpBox.x + jumpBox.width / 2);
+      startY = jumpBox.y + jumpBox.height / 2;
+      await page.mouse.move(gestureX, Math.round(startY));
+    }
     const frames = scroller.evaluate((el, direction) => new Promise<{ backward: number; forward: number; travel: number }>(resolve => {
       let previous = new Map<string, number>();
       let backward = 0;
@@ -58,7 +87,7 @@ test('mixed-height messages stay steady during older and newer gestures', async 
 
     if (cdp) {
       const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', step: number) => cdp.send('Input.dispatchTouchEvent', {
-        type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: Math.round(box.y + box.height * (.5 + direction * (step / 8 - .5) * .78)) }],
+        type, touchPoints: type === 'touchEnd' ? [] : [{ x: gestureX, y: Math.round(startY + (endY - startY) * step / 8) }],
       });
       await touch('touchStart', 0);
       for (let step = 1; step <= 8; step++) await touch('touchMove', step);
@@ -69,13 +98,20 @@ test('mixed-height messages stay steady during older and newer gestures', async 
     shifts.push(await frames);
   }
 
+  await expect(draft).toHaveValue(pendingDraft);
+  expect(mockAside.socketMessages.filter(message => message.op === 'run' || message.op === 'continue')).toHaveLength(0);
+
   const worstBackward = Math.max(...shifts.map(shift => shift.backward));
   const worstForward = Math.max(...shifts.map(shift => shift.forward));
   console.info(`Gesture displacement (${browserName}): ${worstBackward}px backward, ${worstForward}px forward per frame`);
   const renderedList = scroller.locator('[data-viewport-type] [data-testid="virtuoso-item-list"]');
   await expect.poll(() => renderedList.evaluate(element => getComputedStyle(element).translate)).toBe('none');
   expect(mockAside.calls.filter(call => call.path.includes('/messages?') && call.path.includes('before='))).toHaveLength(0);
-  expect(Math.min(...shifts.map(shift => shift.travel)), 'each gesture moved in the requested direction').toBeGreaterThan(100);
+  expect(Math.min(...shifts.map(shift => shift.travel)), `each gesture moved in the requested direction: ${JSON.stringify(shifts)}`).toBeGreaterThan(100);
   expect(worstBackward, JSON.stringify(shifts)).toBeLessThan(120);
   expect(worstForward, JSON.stringify(shifts)).toBeLessThan(240);
+
+  await page.getByRole('button', { name: 'Scroll to latest message' }).tap();
+  await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(3);
+  await expect(draft).toHaveValue(pendingDraft);
 });
