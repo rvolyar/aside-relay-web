@@ -83,15 +83,18 @@ test('show-all changes tab scope and confirmed close removes the tab', async ({ 
   )).toBe(true);
 });
 
-test('browser instructions join the unsent chat draft', async ({ page, mockAside }) => {
+test('browser instructions join the unsent chat draft', async ({ page, mockAside, isMobile }) => {
   await page.goto(`/c/${SESSION_A}`);
-  await page.getByRole('textbox', { name: 'Message' }).fill('Keep this draft.');
-  await page.getByRole('button', { name: `Open browser preview: ${TAB_TITLE}` }).click();
+  const draft = page.getByRole('textbox', { name: 'Message' });
+  await draft.fill('Keep this draft.');
+  await draft.blur();
+  const browserEntry = page.getByRole('button', { name: `Open browser preview: ${TAB_TITLE}` });
+  if (isMobile) await browserEntry.tap();
+  else await browserEntry.click();
   const browser = page.getByRole('dialog', { name: 'Browser', exact: true });
   await browser.getByRole('textbox', { name: 'Instructions for this tab' }).fill('Summarize the park hours.');
   await browser.getByRole('button', { name: 'Add to chat' }).click();
   await expect(browser).toBeHidden();
-  const draft = page.getByRole('textbox', { name: 'Message' });
   await expect(draft).toHaveValue(/^Keep this draft\.\n\nUse browser tab[\s\S]+Summarize the park hours\.$/);
   expect(mockAside.socketMessages.filter(message => message.op === 'continue' || message.op === 'start')).toEqual([]);
 });
