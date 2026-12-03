@@ -11,6 +11,7 @@
     "test:backend": "node tests/run-backend.mjs",
     "test:mutations": "node tests/verify-mutations.mjs",
     "test:smoke": "node tests/boot.test.mjs",
+    "benchmark:mobile": "node --experimental-transform-types tests/performance/mobile.mjs",
     "test:e2e": "tsc -p tsconfig.tests.json && playwright test",
     "test:repeat": "playwright test --repeat-each=3"
   },
