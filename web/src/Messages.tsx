@@ -6,7 +6,7 @@ import * as stylex from '@stylexjs/stylex';
 import ReactMarkdown from 'react-markdown';
 import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { DiffView } from './DiffView';
+import { DiffView } from './LazyDiffView';
 import { looksLikeDiff } from './diff';
 import rehypeHighlight from 'rehype-highlight';
 import { Copy, Check, Code2, FileText } from 'lucide-react';

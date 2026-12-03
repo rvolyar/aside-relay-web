@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import { ArrowUp, FileText, Plus, Square, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { tokens } from './tokens.stylex';
-import { ICON_STROKE, OPEN_DIALOG_SELECTOR, BrowserIcon, IconButton, styles as ui } from './ui';
+import { ICON_STROKE, OPEN_DIALOG_SELECTOR, BrowserIcon, IconButton, Sheet, styles as ui } from './ui';
 import type { RunOptions, UploadAttachment, UseChat } from './types';
 import { ModelPicker, useModelSelection } from './ModelPicker';
-import { ContextPicker, type ContextReference } from './ContextPicker';
+import type { ContextReference } from './ContextPicker';
+
+const ContextPicker = lazy(() => import('./ContextPicker').then(module => ({ default: module.ContextPicker })));
 
 type Attachment = { key: string; preview?: string; name: string; mime: string; upload?: UploadAttachment; hasError?: boolean };
 const MAX_ATTACHMENTS = 12;
@@ -218,7 +220,9 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
       <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/gif,image/webp,image/avif,image/heic,image/heif,.heic,.heif,application/pdf,video/mp4,video/quicktime,video/webm,text/*,.md,.json,.xml,.yaml,.yml,.toml,.js,.jsx,.ts,.tsx,.py,.rb,.go,.rs,.java,.kt,.c,.cc,.cpp,.h,.hpp,.docx,.xlsx,.pptx" multiple hidden onChange={event => { void addFiles([...event.target.files || []]); event.target.value = ''; }} />
       <input ref={element => { folderInput.current = element; element?.setAttribute('webkitdirectory', ''); }} type="file" multiple hidden onChange={event => { void addFiles([...event.target.files || []]); event.target.value = ''; }} />
     </form>
-    <AnimatePresence>{isAddingContext && <ContextPicker request={chat.request} sessionId={chat.sessionId} onSelect={addContext} onChooseFiles={() => fileInput.current?.click()} onChooseFolder={() => folderInput.current?.click()} onClose={() => setAddingContext(false)} />}</AnimatePresence>
+    <AnimatePresence>{isAddingContext && <Suspense key="context" fallback={<Sheet title="Add to message" onClose={() => setAddingContext(false)} isWide><p role="status">Loading attachment options…</p></Sheet>}>
+      <ContextPicker request={chat.request} sessionId={chat.sessionId} onSelect={addContext} onChooseFiles={() => fileInput.current?.click()} onChooseFolder={() => folderInput.current?.click()} onClose={() => setAddingContext(false)} />
+    </Suspense>}</AnimatePresence>
   </footer>;
 }
 

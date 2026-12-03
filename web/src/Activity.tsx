@@ -1,4 +1,4 @@
-import { DiffView } from './DiffView';
+import { DiffView } from './LazyDiffView';
 import { looksLikeDiff } from './diff';
 import * as stylex from '@stylexjs/stylex';
 import { ChevronDown, ChevronRight, CodeXml, ExternalLink, File, FilePenLine, Globe, History, ListTodo, NotebookPen, Search, Terminal } from 'lucide-react';

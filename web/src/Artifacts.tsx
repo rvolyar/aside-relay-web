@@ -1,4 +1,4 @@
-import { DiffView } from './DiffView';
+import { DiffView } from './LazyDiffView';
 import { looksLikeDiff } from './diff';
 import { isRecord } from './responses';
 import { formatBytes } from './format';
