@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import mimetypes
@@ -22,10 +23,11 @@ import secrets
 import subprocess
 import time
 import uuid
+from typing import Annotated
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 import browser
@@ -307,6 +309,10 @@ def _accepts_asset_gzip(accept_encoding: str) -> bool:
     return gzip > 0 and gzip >= quality.get("identity", 0)
 
 
+def _etag_matches(if_none_match: str, etag: str) -> bool:
+    return any(tag.strip().removeprefix("W/") in {"*", etag} for tag in if_none_match.split(","))
+
+
 @app.get("/assets/{path:path}")
 async def web_asset(path: str, request: Request):
     root = (WEB_DIST_DIR / "assets").resolve()
@@ -330,8 +336,7 @@ async def web_asset(path: str, request: Request):
             encoded = gzip
     response = FileResponse(encoded, media_type=mimetypes.guess_type(asset.name)[0] or "text/plain",
                             headers=headers, stat_result=encoded.stat())
-    etags = [tag.strip().removeprefix("W/") for tag in request.headers.get("if-none-match", "").split(",")]
-    if "*" in etags or response.headers["etag"] in etags:
+    if _etag_matches(request.headers.get("if-none-match", ""), response.headers["etag"]):
         return Response(status_code=304, headers={**headers, "ETag": response.headers["etag"]})
     return response
 
@@ -895,14 +900,18 @@ def _public_tabs(tabs: list[dict]) -> list[dict]:
 
 @app.get("/api/tabs/{target_id}/shot", dependencies=[Auth])
 async def api_tab_shot(target_id: str, full: bool = False, q: int = Query(62, ge=20, le=95),
-                       fresh: bool = False, session: str | None = None, all: bool = False):
+                       fresh: bool = False, session: str | None = None, all: bool = False,
+                       if_none_match: Annotated[str | None, Header()] = None):
     if session:
         await browser.find_tab(target_id, session_id=session, show_all=all)
     path, _meta = await browser.screenshot(target_id, full=full, quality=q,
                                            max_age=0 if fresh else None, session_id=session, show_all=all)
     frame = await asyncio.to_thread(path.read_bytes)
-    return Response(content=frame, media_type="image/jpeg",
-                    headers={"Cache-Control": "no-cache"})
+    etag = f'"{hashlib.sha256(frame).hexdigest()}"'
+    headers = {"Cache-Control": "private, no-store", "ETag": etag}
+    if if_none_match and _etag_matches(if_none_match, etag):
+        return Response(status_code=304, headers=headers)
+    return Response(content=frame, media_type="image/jpeg", headers=headers)
 
 
 @app.get("/api/tabs/{target_id}/text", dependencies=[Auth])

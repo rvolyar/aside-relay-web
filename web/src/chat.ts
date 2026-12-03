@@ -353,6 +353,7 @@ export const useChat = (): UseChat => {
       headers.set("Content-Type", "application/json")
     }
     const response = await fetch(path, { ...init, headers })
+    if (response.status === 304 && headers.has("If-None-Match")) return response
     if (!response.ok) throw new ApiError(response.status, await parseApiError(response))
     return response
   }, [])

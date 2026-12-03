@@ -81,7 +81,31 @@ class BrowserPreviewRegressionTests(support.IsolatedBackendTest):
         self.assertEqual(body, old_frame)
         self.assertTrue(body.endswith(b"\xff\xd9"))
         self.assertEqual(headers[b"content-type"], b"image/jpeg")
-        self.assertEqual(headers[b"cache-control"], b"no-cache")
+        self.assertEqual(headers[b"cache-control"], b"private, no-store")
+
+    async def test_unchanged_authenticated_preview_has_no_body(self):
+        original = b"\xff\xd8\xff" + b"a" * 80_000 + b"\xff\xd9"
+        changed = b"\xff\xd8\xff" + b"b" * 80_000 + b"\xff\xd9"
+        destination = self.root / "preview.jpg"
+        destination.write_bytes(original)
+        path = "/api/tabs/tab-conditional/shot?fresh=true"
+        with patch("server.browser.screenshot", new=AsyncMock(return_value=(destination, {}))) as screenshot:
+            async with support.api_client() as client:
+                first = await client.get(path)
+                headers = {"If-None-Match": first.headers["etag"]}
+                repeated = await client.get(path, headers=headers)
+                denied = await client.get(path, headers={**headers, "Authorization": ""})
+                destination.write_bytes(changed)
+                next_frame = await client.get(path, headers=headers)
+        self.assertEqual(first.content, original)
+        self.assertEqual(repeated.status_code, 304)
+        self.assertEqual(repeated.content, b"")
+        self.assertEqual(repeated.headers["cache-control"], "private, no-store")
+        self.assertEqual(denied.status_code, 401)
+        self.assertEqual(next_frame.content, changed)
+        self.assertNotEqual(next_frame.headers["etag"], first.headers["etag"])
+        self.assertEqual(screenshot.await_count, 3)
+        self.assertTrue(all(call.kwargs["max_age"] == 0 for call in screenshot.await_args_list))
 
     async def test_reader_sees_complete_old_frame_until_new_frame_is_published(self):
         old_frame = b"\xff\xd8\xffold-frame\xff\xd9"

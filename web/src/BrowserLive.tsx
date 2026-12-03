@@ -32,6 +32,7 @@ export function BrowserLive({ sessionId, request, onOpen, isVisible, isBrowserOp
   const y = useMotionValue(initialPosition?.y ?? 0);
   const shouldReduceMotion = useReducedMotion();
   const imageRef = useRef<string | undefined>(undefined);
+  const validatorRef = useRef<{ path: string; etag: string } | undefined>(undefined);
   const sessionQuery = `&session=${encodeURIComponent(sessionId)}`;
   const targetId = tab?.targetId;
   const imageUrl = frame?.targetId === targetId ? frame?.url : undefined;
@@ -103,7 +104,11 @@ export function BrowserLive({ sessionId, request, onOpen, isVisible, isBrowserOp
     if (!targetId) return;
     let nextUrl: string | undefined;
     try {
-      const response = await request(`/api/tabs/${encodeURIComponent(targetId)}/shot?fresh=true${sessionQuery}`, { cache: 'no-store', signal });
+      const path = `/api/tabs/${encodeURIComponent(targetId)}/shot?fresh=true${sessionQuery}`;
+      const validator = validatorRef.current;
+      const headers = validator?.path === path ? { 'If-None-Match': validator.etag } : undefined;
+      const response = await request(path, { cache: 'no-store', signal, headers });
+      if (response.status === 304) return;
       const blob = await response.blob();
       if (signal.aborted) return;
       if (!blob.type.startsWith('image/')) throw new Error('Invalid preview.');
@@ -114,6 +119,8 @@ export function BrowserLive({ sessionId, request, onOpen, isVisible, isBrowserOp
       if (signal.aborted) return;
       const previousUrl = imageRef.current;
       imageRef.current = nextUrl;
+      const etag = response.headers.get('etag');
+      validatorRef.current = etag ? { path, etag } : undefined;
       setFrame({ targetId, url: nextUrl });
       nextUrl = undefined;
       if (previousUrl) URL.revokeObjectURL(previousUrl);
@@ -128,6 +135,7 @@ export function BrowserLive({ sessionId, request, onOpen, isVisible, isBrowserOp
     return () => {
       if (imageRef.current) URL.revokeObjectURL(imageRef.current);
       imageRef.current = undefined;
+      validatorRef.current = undefined;
     };
   }, [targetId]);
   useAutoRefresh(capture, 1_000, isVisible && shouldShow && !isMinimized && tab?.loaded !== false);
@@ -141,7 +149,10 @@ export function BrowserLive({ sessionId, request, onOpen, isVisible, isBrowserOp
     </div>
     {!isMinimized &&
       <button type="button" aria-label="Expand browser preview" aria-haspopup="dialog" {...stylex.props(styles.frame)} onPointerDown={startDrag} onClick={openPreview}>
-        {imageUrl && tab.loaded !== false && <img src={imageUrl} alt="" draggable={false} {...stylex.props(styles.image)} onError={() => setFrame(current => current?.url === imageUrl ? undefined : current)} />}
+        {imageUrl && tab.loaded !== false && <img src={imageUrl} alt="" draggable={false} {...stylex.props(styles.image)} onError={() => {
+          if (imageRef.current === imageUrl) validatorRef.current = undefined;
+          setFrame(current => current?.url === imageUrl ? undefined : current);
+        }} />}
         {tab.loaded === false ? <span {...stylex.props(styles.placeholder)}>Tab asleep</span> : !imageUrl && <span role="status" aria-live="polite" {...stylex.props(styles.previewActivity)}><span aria-hidden="true" {...stylex.props(styles.spinner)} /><span {...stylex.props(styles.srOnly)}>Loading browser preview</span></span>}
       </button>
     }

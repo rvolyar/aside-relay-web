@@ -45,6 +45,56 @@ test('corrupt JPEG keeps the last decoded frame until a later valid shot arrives
   await expect.poll(() => naturalWidth(image)).toBeGreaterThan(0);
 });
 
+test('an unchanged floating preview keeps its decoded image and validator until a new frame arrives', async ({ page, browserName }) => {
+  const validators: Array<string | undefined> = [];
+  const firstEtag = '"first-frame"';
+  const releaseNextFrame = deferred();
+  if (browserName === 'webkit') {
+    // WebKit's Playwright interception cannot fulfill a 304 directly.
+    await page.addInitScript(etag => {
+      const original = window.fetch;
+      let unchanged = false;
+      window.fetch = (input, init) => {
+        if (!unchanged && typeof input === 'string' && /\/api\/tabs\/[^/]+\/shot\?/.test(input) &&
+            new Headers(init?.headers).get('if-none-match') === etag) {
+          unchanged = true;
+          return Promise.resolve(new Response(null, { status: 304, headers: { ETag: etag } }));
+        }
+        return original(input, init);
+      };
+    }, firstEtag);
+  }
+  await page.route(SHOT_ROUTE, async route => {
+    validators.push(route.request().headers()['if-none-match']);
+    if (validators.length === 2 && browserName !== 'webkit') {
+      await route.fulfill({ status: 304, headers: { 'cache-control': 'private, no-store', etag: firstEtag } });
+      return;
+    }
+    if (validators.length > 1) await releaseNextFrame.promise;
+    const first = validators.length === 1;
+    await route.fulfill({
+      status: 200,
+      contentType: 'image/svg+xml',
+      headers: { 'cache-control': 'private, no-store', etag: first ? firstEtag : '"next-frame"' },
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="24"><rect width="32" height="24" fill="${first ? '#2166d1' : '#1f9d55'}"/></svg>`,
+    });
+  });
+
+  await page.goto(`/c/${SESSION_A}`);
+  const image = previewImage(page);
+  await expect.poll(() => naturalWidth(image)).toBeGreaterThan(0);
+  const firstSource = await image.getAttribute('src');
+  try {
+    await expect.poll(() => validators).toEqual(browserName === 'webkit'
+      ? [undefined, firstEtag]
+      : [undefined, firstEtag, firstEtag]);
+    await expect(image).toHaveAttribute('src', firstSource ?? '');
+  } finally {
+    releaseNextFrame.resolve();
+  }
+  await expect.poll(() => image.getAttribute('src')).not.toBe(firstSource);
+});
+
 test('visible pageshow resumes capture after the PWA was hidden', async ({ page }) => {
   let shotCount = 0;
   await page.route(SHOT_ROUTE, route => {
