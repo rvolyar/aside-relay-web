@@ -1,7 +1,7 @@
 import { Children, createContext, forwardRef, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { HTMLAttributes, ReactNode, RefObject } from 'react';
 import { Virtuoso } from 'react-virtuoso';
-import type { VirtuosoHandle } from 'react-virtuoso';
+import type { ListProps, VirtuosoHandle } from 'react-virtuoso';
 import * as stylex from '@stylexjs/stylex';
 import ReactMarkdown from 'react-markdown';
 import type { Components, Options as MarkdownOptions } from 'react-markdown';
@@ -38,10 +38,62 @@ const HISTORY_SCROLL_IDLE_MS = 130;
 type HistoryAnchor = { seq: string; offset: number };
 const PREVIEW_HEIGHT = 'clamp(240px, 62svh, 560px)';
 type HistoryControls = Pick<UseChat, 'olderMessageState' | 'loadOlderMessages'>;
+type MessageListContext = HistoryControls & { firstItemIndex: number; stabilizeScroll: boolean };
 type HistoryGroup = { kind: 'message'; message: ChatMessage } | { kind: 'activity'; messages: ChatMessage[] };
 type MessageGroup = HistoryGroup | { kind: 'pending' | 'live' | 'working' | 'paused' } | { kind: 'queue'; index: number };
 
+const ChatList = forwardRef<HTMLDivElement, ListProps & { context?: MessageListContext }>(function ChatList({ context, ...props }, ref) {
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const previousRange = useRef<{ first: number; last: number; base: number } | undefined>(undefined);
+  const unmeasured = useRef(new Set<number>());
+  const setList = useCallback((element: HTMLDivElement | null) => {
+    listRef.current = element;
+    if (typeof ref === 'function') return ref(element);
+    if (ref) ref.current = element;
+  }, [ref]);
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const first = Number(list.firstElementChild?.getAttribute('data-item-index'));
+    const last = Number(list.lastElementChild?.getAttribute('data-item-index'));
+    const previous = previousRange.current;
+    const base = context?.firstItemIndex;
+    const isOverlapping = previous && first <= previous.last && last >= previous.first;
+    if (!context?.stabilizeScroll || base === undefined || !Number.isFinite(first) || !Number.isFinite(last)
+        || !isOverlapping || previous.base !== base) {
+      unmeasured.current.clear();
+      previousRange.current = base === undefined || !Number.isFinite(first) || !Number.isFinite(last) ? undefined : { first, last, base };
+      list.style.translate = '';
+      return;
+    }
+    previousRange.current = { first, last, base };
+    if (first >= previous.first && !unmeasured.current.size) return;
+
+    // A newly mounted row above the viewport can be taller than its estimate.
+    // Offset the list until Virtuoso publishes the measured height, without changing scrollTop during a flick.
+    let outstandingHeight = 0;
+    const pending = new Set<number>();
+    for (const child of list.children) {
+      if (!(child instanceof HTMLElement)) continue;
+      const index = Number(child.dataset.itemIndex);
+      if (index >= previous.first && !unmeasured.current.has(index)) continue;
+      const knownHeight = Number(child.dataset.knownSize);
+      if (!Number.isFinite(index) || !Number.isFinite(knownHeight) || knownHeight <= 0) continue;
+      const delta = child.offsetHeight - knownHeight;
+      if (Math.abs(delta) <= 1) continue;
+      pending.add(index);
+      outstandingHeight += delta;
+    }
+    unmeasured.current = pending;
+    list.style.translate = Math.abs(outstandingHeight) > 1 ? `0 ${-outstandingHeight}px` : '';
+  });
+
+  return <div {...props} ref={setList} />;
+});
+
 const messageListComponents = {
+  List: ChatList,
   Header: function ChatHistoryHeader({ context }: { context: HistoryControls }) {
     return <div {...stylex.props(styles.conversationStart)}><OlderMessages controls={context} /></div>;
   },
@@ -55,6 +107,46 @@ function OlderMessages({ controls }: { controls: HistoryControls }) {
   return <Button size="compact" disabled={olderMessageState === 'loading'} aria-busy={olderMessageState === 'loading'} onClick={() => void loadOlderMessages()}>
     {olderMessageState === 'loading' ? 'Loading older messages…' : olderMessageState === 'error' ? 'Retry loading older messages' : 'Load older messages'}
   </Button>;
+}
+
+function estimateHistoryHeights(groups: MessageGroup[]) {
+  const viewport = document.querySelector<HTMLElement>('main[aria-label="Chat"]');
+  const rootStyle = getComputedStyle(document.documentElement);
+  const fontSize = Number.parseFloat(rootStyle.fontSize) || 16;
+  const contentWidth = Math.min(736, viewport?.clientWidth || innerWidth) - 40;
+  const measure = document.createElement('canvas').getContext('2d');
+  if (measure) measure.font = `${fontSize}px ${rootStyle.getPropertyValue('--font-content').trim() || 'sans-serif'}`;
+
+  return groups.map(group => {
+    if (group.kind === 'activity') return 29;
+    if (group.kind !== 'message') return 96;
+    const { message } = group;
+    const isUser = message.role === 'user';
+    const lineWidth = Math.max(80, isUser ? contentWidth * .88 - 36 : contentWidth);
+    const lineHeight = fontSize * (isUser ? 1.55 : 1.6);
+    const imageHeight = Math.max(160, Math.min(320, innerWidth * .52));
+    const text = messageText(message);
+    const lines = text.split('\n');
+    let height = isUser ? 38 : 14;
+    let inCode = false;
+    for (const line of lines) {
+      if (!isUser && /^\s*(?:```|~~~)/.test(line)) {
+        if (!inCode) height += 60;
+        inCode = !inCode;
+      } else if (inCode) {
+        height += fontSize * 1.2;
+      } else if (!line.trim()) {
+        height += isUser ? lineHeight : 12;
+      } else if (!isUser && /^\s*\|.*\|\s*$/.test(line)) {
+        height += 42;
+      } else {
+        const width = measure?.measureText(line).width ?? line.length * fontSize * .48;
+        height += Math.max(1, Math.ceil(width / Math.max(70, lineWidth - fontSize))) * lineHeight;
+      }
+    }
+    height += message.blocks.filter(block => block.type === 'image').length * imageHeight;
+    return Math.round(height);
+  });
 }
 
 export function messageText(message: ChatMessage) {
@@ -175,12 +267,13 @@ function Diagram({ source, notify }: { source: string; notify: (text: string, ki
   </div>;
 }
 
-export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOpenSession, onComposeContext, onAskSidechat, agentIds }: {
+export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOpenSession, onComposeContext, onAskSidechat, agentIds, stabilizeScroll }: {
   chat: UseChat; listRef: RefObject<VirtuosoHandle | null>; onAtBottomChange: (isAtBottom: boolean) => void; notify: (text: string, kind?: 'success' | 'error') => void; onZoom: (src: string) => void;
   onOpenSession: (sessionId: string) => void;
   onComposeContext: (context: { messageId: string; text: string }) => void;
   onAskSidechat: (context: { messageId: string; text: string }) => void;
   agentIds?: string[];
+  stabilizeScroll: boolean;
 }) {
   const { messages, pendingPrompt, liveAssistant, isRunning } = chat;
   const [isNavigatingTurns, setNavigatingTurns] = useState(false);
@@ -234,6 +327,7 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
     if (isQueuePaused) rows.push({ kind: 'paused' });
     return rows;
   }, [history, hasPendingPrompt, hasLiveAssistant, isRunning, queuedCount, isQueuePaused]);
+  const [heightEstimates] = useState(() => stabilizeScroll ? estimateHistoryHeights(groups) : []);
   const initialSeq = initialMessageSeq ?? 0;
   const prependedGroups = useMemo(() => history.filter(group => {
     const lastSeq = group.kind === 'message' ? group.message.seq : group.messages.at(-1)?.seq;
@@ -241,7 +335,7 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
   }).length, [history, initialSeq]);
   // One log entry can produce both an activity group and a message row.
   const firstItemIndex = 2 * initialSeq + 1 - prependedGroups;
-  const historyControls = { olderMessageState: chat.olderMessageState, loadOlderMessages: loadOlderHistory };
+  const historyControls: MessageListContext = { olderMessageState: chat.olderMessageState, loadOlderMessages: loadOlderHistory, firstItemIndex, stabilizeScroll };
 
   useLayoutEffect(() => {
     const anchor = historyAnchorRef.current;
@@ -342,7 +436,7 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
         const { scrollTop, clientHeight } = event.currentTarget;
         if (scrollTop > 1 && scrollTop < clientHeight * HISTORY_PREFETCH_VIEWPORTS) prefetchOlderHistory();
       }}
-      initialTopMostItemIndex={initialLocation} initialItemCount={8} defaultItemHeight={96}
+      initialTopMostItemIndex={initialLocation} initialItemCount={8} heightEstimates={heightEstimates.length ? heightEstimates : undefined} defaultItemHeight={heightEstimates.length ? undefined : 96}
       increaseViewportBy={MESSAGE_VIEWPORT_BUFFER} minOverscanItemCount={MESSAGE_ROW_BUFFER}
       atBottomThreshold={2} atBottomStateChange={isAtBottom => {
         if (isAtBottom) { isFollowingRef.current = true; historyAnchorRef.current = null; }

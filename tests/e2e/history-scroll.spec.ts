@@ -29,16 +29,17 @@ test('a prefetched history page waits until scrolling settles before shifting th
       element.scrollTo({ top: element.clientHeight * 1.5, behavior: 'instant' });
     });
     await expect.poll(() => requested).toBe(true);
-    const activeScroll = scroller.evaluate(element => new Promise<{ initial: number; peak: number }>(resolve => {
+    await expect(scroller.getByRole('button', { name: 'Loading older messages…' })).toBeAttached();
+    const activeScroll = scroller.evaluate(element => new Promise<{ initial: number; loadingStayed: boolean }>(resolve => {
       const initial = element.scrollHeight;
-      let peak = initial;
+      let loadingStayed = true;
       let frames = 0;
       function move() {
         const direction = frames % 16 < 8 ? -1 : 1;
         element.scrollBy({ top: direction * 9, behavior: 'instant' });
-        peak = Math.max(peak, element.scrollHeight);
+        loadingStayed &&= !!element.querySelector('button[aria-busy="true"]');
         if (++frames < 40) requestAnimationFrame(move);
-        else resolve({ initial, peak });
+        else resolve({ initial, loadingStayed });
       }
       element.addEventListener('scroll', () => { element.dataset.testScrolling = '1'; }, { once: true });
       requestAnimationFrame(move);
@@ -47,9 +48,11 @@ test('a prefetched history page waits until scrolling settles before shifting th
     const received = page.waitForResponse(response => response.ok() && new URL(response.url()).searchParams.has('before'));
     releasePage();
     await received;
-    const { initial, peak } = await activeScroll;
-    expect(peak / initial, 'scroll height during active movement').toBeLessThan(1.5);
-    await expect.poll(() => scroller.evaluate(element => element.scrollHeight)).toBeGreaterThan(initial * 1.5);
+    const { initial, loadingStayed } = await activeScroll;
+    expect(loadingStayed, 'the older page remains pending through the active scroll').toBe(true);
+    await expect(scroller.getByRole('button', { name: 'Load older messages' })).toBeAttached();
+    await expect.poll(() => scroller.evaluate((element, initialHeight) =>
+      (element.scrollHeight - initialHeight) / element.clientHeight, initial)).toBeGreaterThan(4);
   } finally {
     releasePage();
   }
