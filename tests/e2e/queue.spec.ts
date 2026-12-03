@@ -33,12 +33,14 @@ test('queued follow-up can be edited and steered without losing optimistic state
   expect(mockAside.calls.some(call => call.method === 'POST' && /\/followups\/[^/]+\/steer$/.test(call.path))).toBe(true);
 });
 
-test('steer preference changes submission delivery and queued messages can be canceled', async ({ page, mockAside }) => {
+test('steer preference changes submission delivery and queued messages can be canceled', async ({ page, mockAside }, testInfo) => {
   mockAside.preferences.followUpBehavior = 'steer';
   await page.reload();
   const composer = page.getByRole('textbox', { name: 'Message' });
   await composer.fill('Steer by default');
-  await page.getByRole('button', { name: 'Steer message' }).click();
+  const steer = page.getByRole('button', { name: 'Steer message' });
+  if (testInfo.project.name === 'mobile-webkit') await steer.tap();
+  else await steer.click();
   await expect.poll(() => mockAside.calls.some(call => call.method === 'POST' && call.path === `/api/sessions/${SESSION_A}/followups` && Reflect.get(call.body as object, 'delivery') === 'steer')).toBe(true);
 
   const queued = page.getByRole('article', { name: 'Queued message 1' });

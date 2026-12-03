@@ -18,12 +18,14 @@ test('reload and navigation keep separate drafts for each conversation', async (
   await expect(composer).toHaveValue('Unsent Alpha draft');
 });
 
-test('an accepted message stays cleared after reload', async ({ page, mockAside }) => {
+test('an accepted message stays cleared after reload', async ({ page, mockAside }, testInfo) => {
   await page.goto(`/c/${SESSION_A}`);
   await expect.poll(() => mockAside.socketMessages.some(message => message.op === 'sub')).toBe(true);
   const composer = page.getByRole('textbox', { name: 'Message' });
   await composer.fill('Send this text');
-  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  const send = page.getByRole('button', { name: 'Send message', exact: true });
+  if (testInfo.project.name === 'mobile-webkit') await send.tap();
+  else await send.click();
   await expect(page.getByRole('article', { name: 'Response' }).last()).toContainText('Streamed assistant reply.');
   await page.reload();
   await expect(page.getByRole('article', { name: 'Response' }).last()).toContainText('Streamed assistant reply.');

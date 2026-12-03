@@ -45,12 +45,14 @@ test('new chat first send becomes the selected routable session', async ({ page,
   expect(mockAside.socketMessages.some(message => message.op === 'run' && message.sessionId === undefined)).toBe(true);
 });
 
-test('failed delivery restores the exact multiline draft', async ({ page, mockAside }) => {
+test('failed delivery restores the exact multiline draft', async ({ page, mockAside }, testInfo) => {
   mockAside.failNextSend = true;
   const composer = page.getByRole('textbox', { name: 'Message' });
   const draft = 'first line\nsecond line';
   await composer.fill(draft);
-  await page.getByRole('button', { name: 'Send message' }).click();
+  const send = page.getByRole('button', { name: 'Send message' });
+  if (testInfo.project.name === 'mobile-webkit') await send.tap();
+  else await send.click();
 
   await expect(composer).toHaveValue(draft);
   await expect(page.getByRole('alert')).toContainText('Something went wrong. Please try again.');
