@@ -210,10 +210,11 @@ test('typing, scrolling to the latest reply, and closing the keyboard keep the d
   await draft.blur();
   const bottomGap = () => scroller.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
   await expect.poll(bottomGap).toBeLessThanOrEqual(3);
-  await scroller.evaluate(el => {
+  const readOlderMessages = () => scroller.evaluate(el => {
     el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -220 }));
     el.scrollBy({ top: -el.clientHeight * 2, behavior: 'instant' });
   });
+  await readOlderMessages();
   await expect.poll(bottomGap).toBeGreaterThan(screen.height);
 
   await draft.tap();
@@ -244,6 +245,12 @@ test('typing, scrolling to the latest reply, and closing the keyboard keep the d
   await expect.poll(bottomGap).toBeLessThanOrEqual(3);
   await expect(draft).toBeFocused();
   await expect(draft).toHaveValue('An unsent draft while reading the replies');
+
+  await readOlderMessages();
+  await page.getByRole('button', { name: 'Scroll to latest message' }).tap();
+  await expect.poll(bottomGap).toBeLessThanOrEqual(3);
+  await expect(draft).toBeFocused();
+  await expectKeyboardLayout(page, keyboard.offsetTop, visibleBottom);
 
   // Focus can leave before iOS reports that the keyboard has finished closing.
   await draft.blur();

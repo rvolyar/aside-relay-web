@@ -111,7 +111,9 @@ test('mixed-height messages stay steady while reading and composing', async ({ p
   expect(worstBackward, JSON.stringify(shifts)).toBeLessThan(120);
   expect(worstForward, JSON.stringify(shifts)).toBeLessThan(240);
 
-  await page.getByRole('button', { name: 'Scroll to latest message' }).tap();
+  await draft.focus();
+  await page.getByRole('button', { name: 'Scroll to latest message' }).click();
   await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(3);
+  await expect(draft).toBeFocused();
   await expect(draft).toHaveValue(pendingDraft);
 });

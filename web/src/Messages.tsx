@@ -38,7 +38,7 @@ const HISTORY_SCROLL_IDLE_MS = 130;
 type HistoryAnchor = { seq: string; offset: number };
 const PREVIEW_HEIGHT = 'clamp(240px, 62svh, 560px)';
 type HistoryControls = Pick<UseChat, 'olderMessageState' | 'loadOlderMessages'>;
-type MessageListContext = HistoryControls & { firstItemIndex: number; stabilizeScroll: boolean; showJump: boolean };
+type MessageListContext = HistoryControls & { firstItemIndex: number; stabilizeScroll: boolean; showJump: boolean; jumpToLatest: () => void };
 type HistoryGroup = { kind: 'message'; message: ChatMessage } | { kind: 'activity'; messages: ChatMessage[] };
 type MessageGroup = HistoryGroup | { kind: 'pending' | 'live' | 'working' | 'paused' } | { kind: 'queue'; index: number };
 
@@ -100,12 +100,12 @@ const messageListComponents = {
   Scroller: forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement> & { context?: MessageListContext }>(function ChatScroller({ style, context, children, ...props }, ref) {
     return <div {...props} ref={ref} id="chatScroll" role="region" aria-label="Conversation" tabIndex={0} style={style} {...stylex.props(styles.scroller)}>
       <div {...stylex.props(styles.jumpAnchor)}>
-        <AnimatePresence>{context?.showJump && <motion.button key="jump" aria-label="Scroll to latest message" {...stylex.props(styles.jump, ui.glass)}
+        <AnimatePresence>{context?.showJump && <motion.button key="jump" type="button" aria-label="Scroll to latest message" {...stylex.props(styles.jump, ui.glass)}
           initial={{ opacity: 0, scale: .86, y: 8 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: .9, y: 6 }}
-          transition={{ duration: .16 }} whileTap={{ scale: .9 }} onClick={event => {
-            const scroller = event.currentTarget.closest<HTMLElement>('#chatScroll');
-            if (scroller) scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'instant' });
-          }}><ArrowDown size={19} strokeWidth={ICON_STROKE} /></motion.button>}</AnimatePresence>
+          transition={{ duration: .16 }} whileTap={{ scale: .9 }} onMouseDown={event => {
+            // Blurring the draft collapses the composer and moves the arrow before click lands.
+            if (event.button === 0 && document.activeElement?.id === 'draft') event.preventDefault();
+          }} onClick={context.jumpToLatest}><ArrowDown size={19} strokeWidth={ICON_STROKE} /></motion.button>}</AnimatePresence>
       </div>
       {children}
     </div>;
@@ -357,7 +357,7 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
   }).length, [history, initialSeq]);
   // One log entry can produce both an activity group and a message row.
   const firstItemIndex = 2 * initialSeq + 1 - prependedGroups;
-  const historyControls: MessageListContext = { olderMessageState: chat.olderMessageState, loadOlderMessages: loadOlderHistory, firstItemIndex, stabilizeScroll, showJump };
+  const historyControls: MessageListContext = { olderMessageState: chat.olderMessageState, loadOlderMessages: loadOlderHistory, firstItemIndex, stabilizeScroll, showJump, jumpToLatest };
 
   useLayoutEffect(() => {
     const anchor = historyAnchorRef.current;
@@ -418,7 +418,7 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
           const bounds = item.getBoundingClientRect();
           return bounds.bottom > line && bounds.top < top + height;
         });
-        if (row?.dataset.messageId && /^\d+$/.test(row.dataset.messageId)) {
+        if (!isFollowingRef.current && row?.dataset.messageId && /^\d+$/.test(row.dataset.messageId)) {
           historyAnchorRef.current = { seq: row.dataset.messageId, offset: row.getBoundingClientRect().top - top };
         }
         finish();
@@ -436,6 +436,13 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
     isFollowingRef.current = false;
     historyAnchorRef.current = null;
     historyPrefetchArmedRef.current = true;
+  }
+
+  function jumpToLatest() {
+    historyAnchorRef.current = null;
+    historyPrefetchArmedRef.current = false;
+    isFollowingRef.current = true;
+    listRef.current?.scrollToIndex(initialLocation);
   }
 
   return <div ref={containerRef} id="messages" {...stylex.props(styles.messages)} {...handlers}
