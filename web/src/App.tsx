@@ -277,11 +277,6 @@ export function App() {
     observer.observe(header);
     return () => observer.disconnect();
   }, []);
-  useLayoutEffect(() => {
-    const hasWorkspace = workspaceState?.sessionId === chat.sessionId && !!workspaceState && (workspaceState.agents.length > 0 || workspaceState.todos.length > 0 || workspaceState.outputs.length > 0 || !!workspaceState.summary);
-    const hasSuspension = workspaceState?.sessionId === chat.sessionId && !!workspaceState?.suspension;
-    viewportRef.current?.style.setProperty('--workspace-height', `${(hasWorkspace ? 40 : 0) + (hasSuspension ? 44 : 0)}px`);
-  }, [workspaceState, chat.sessionId]);
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport) return;
@@ -307,6 +302,8 @@ export function App() {
         root.style.removeProperty('top');
       }
       root.style.setProperty('--keyboard-tools-display', isKeyboardVisible ? 'flex' : 'none');
+      root.style.setProperty('--chat-browser-display', isKeyboardVisible ? 'none' : 'flex');
+      root.style.setProperty('--workspace-tools-display', isKeyboardVisible && viewport.height < 320 ? 'none' : 'flex');
       if (isKeyboardVisible) root.style.setProperty('--composer-bottom-padding', '6px');
       // iOS can show its hardware-keyboard toolbar without resizing the visual viewport.
       else if (hasMobileDraftFocus) root.style.setProperty('--composer-bottom-padding', 'max(64px, env(safe-area-inset-bottom))');
@@ -334,6 +331,12 @@ export function App() {
     };
   }, []);
 
+  const browserPreview = chat.sessionId && chat.isReady && !chat.isOpening && !chat.authError && (
+    <BrowserLive key={chat.sessionId} sessionId={chat.sessionId} request={chat.request} compact={isMobileLayout}
+      isBrowserOpen={panel === 'browser'} isVisible={!panel && !isDrawer && !menuSession && !deleteTarget && !zoom}
+      onOpen={targetId => openPanel('browser', targetId)} />
+  );
+
   return <MotionConfig reducedMotion="user"><div ref={viewportRef} {...stylex.props(styles.app)}><DialogBackdropReset />
     {!isMobileLayout && <div {...stylex.props(styles.desktopSidebar)}><Sidebar chat={chat} onNew={newChat} onNewIncognito={newIncognitoChat} onOpen={openSession} onSettings={() => openPanel('settings')} onBrowser={() => openPanel('browser')} onMenu={setMenuSession} /></div>}
     <main aria-label="Chat" {...stylex.props(styles.main)}>
@@ -350,8 +353,9 @@ export function App() {
           const scroller = document.getElementById('chatScroll');
           if (scroller) listRef.current?.scrollTo({ top: scroller.scrollHeight, behavior: 'instant' });
         }}><ArrowDown size={19} strokeWidth={ICON_STROKE} /></motion.button>}</AnimatePresence>
-        {chat.sessionId && chat.isReady && !chat.isOpening && !chat.authError && <BrowserLive key={chat.sessionId} sessionId={chat.sessionId} request={chat.request} isBrowserOpen={panel === 'browser'} isVisible={!panel && !isDrawer && !menuSession && !deleteTarget && !zoom} onOpen={targetId => openPanel('browser', targetId)} />}
+        {!isMobileLayout && browserPreview}
       </div>
+      {isMobileLayout && browserPreview}
       {chat.isReady && !chat.isOpening && !chat.authError && <SessionWorkspace chat={chat} notify={notify} onOpenSession={openSession} onOutputs={() => openPanel('files')} onStateChange={setWorkspaceState} />}
       <Composer runOptions={runOptions} chat={chat} onBrowser={() => openPanel('browser')} draft={draft} draftKey={draftKey} setDraft={setDraft} revision={revision} notify={notify} textSize={textSize} uiFont={appearance.uiFont} isKeyboardOpen={isKeyboardOpen} />
     </main>
@@ -461,12 +465,12 @@ const styles = stylex.create({
   title: { fontSize: '.9375rem', lineHeight: 1.25, fontWeight: 650, letterSpacing: '-.2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
   subtitle: { color: tokens.muted, fontSize: '.75rem', lineHeight: 1.25, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
   scrollRegion: { position: 'relative', flex: 1, minHeight: 0, minWidth: 0 },
-  empty: { display: 'flex', height: '100%', flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: 'calc(var(--composer-height) + 70px)', textAlign: 'center' },
+  empty: { display: 'flex', height: '100%', flex: 1, alignItems: 'center', justifyContent: 'center', paddingTop: 'var(--header-height)', textAlign: 'center' },
   emptyTitle: { fontSize: '1.6875rem', lineHeight: 1.3, letterSpacing: '-.7px', fontWeight: 600, margin: 0, '@media (max-width: 375px)': { fontSize: '1.5rem' } },
-  conversationLoading: { display: 'flex', height: '100%', alignItems: 'flex-end', padding: '20px max(20px, env(safe-area-inset-right)) calc(var(--composer-height) + 28px) max(20px, env(safe-area-inset-left))', minWidth: 0 },
+  conversationLoading: { display: 'flex', height: '100%', alignItems: 'flex-end', padding: '20px max(20px, env(safe-area-inset-right)) 20px max(20px, env(safe-area-inset-left))', minWidth: 0 },
   messageSkeleton: { display: 'flex', flexDirection: 'column', gap: 12, width: '100%', maxWidth: 736, margin: '0 auto' },
   skeletonLine: { height: 12, borderRadius: 6, backgroundColor: tokens.bubble },
-  jump: { position: 'absolute', left: '50%', marginLeft: -20, bottom: 'calc(var(--composer-height) + var(--workspace-height, 0px) + 10px)', width: 40, height: 40, borderRadius: '50%', borderWidth: 1, borderStyle: 'solid', borderColor: tokens.border, backgroundColor: tokens.canvas, color: tokens.text, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 2px 6px rgb(0 0 0 / .06)' },
+  jump: { position: 'absolute', left: '50%', marginLeft: -20, bottom: 10, width: 40, height: 40, borderRadius: '50%', borderWidth: 1, borderStyle: 'solid', borderColor: tokens.border, backgroundColor: tokens.canvas, color: tokens.text, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 2px 6px rgb(0 0 0 / .06)' },
   notice: { display: 'flex', position: 'absolute', top: 'var(--header-height)', right: 16, left: 16, zIndex: 3, alignItems: 'center', justifyContent: 'space-between', gap: 10, margin: 0, padding: '10px 14px', borderRadius: 14, backgroundColor: tokens.surface, fontSize: '0.8125rem', lineHeight: 1.5, flexShrink: 0 },
   noticeAction: { backgroundColor: 'transparent', color: tokens.text, borderWidth: 0, minHeight: 32, fontSize: '0.8125rem', textDecoration: 'underline' },
   connectionIndicator: { position: 'absolute', top: 'calc(var(--header-height) + 4px)', left: '50%', marginLeft: -7, width: 14, height: 14, zIndex: 3, pointerEvents: 'none' },

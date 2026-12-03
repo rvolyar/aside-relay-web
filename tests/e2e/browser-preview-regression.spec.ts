@@ -4,6 +4,10 @@ import { BROWSER_TAB_ID, BROWSER_TAB_TITLE, SESSION_A, expect, test } from './fi
 const SHOT_ROUTE = '**/api/tabs/*/shot?*';
 const REFRESH_SETTLE_MS = 1_250;
 
+test.beforeEach(({ isMobile }) => {
+  test.skip(isMobile, 'The phone uses a docked browser entry.');
+});
+
 test('floating preview uses a decoded finite shot without requesting MJPEG', async ({ page }) => {
   const requestedUrls: string[] = [];
   let shotCount = 0;

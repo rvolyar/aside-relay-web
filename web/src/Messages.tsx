@@ -45,7 +45,7 @@ const messageListComponents = {
   Header: function ChatHistoryHeader({ context }: { context: HistoryControls }) {
     return <div {...stylex.props(styles.conversationStart)}><OlderMessages controls={context} /></div>;
   },
-  Footer: function ChatBottomSpace() { return <div aria-hidden="true" {...stylex.props(styles.bottomSpace)} />; }, Scroller: forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(function ChatScroller({ style, ...props }, ref) {
+  Scroller: forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(function ChatScroller({ style, ...props }, ref) {
   return <div {...props} ref={ref} id="chatScroll" role="region" aria-label="Conversation" tabIndex={0} style={style} {...stylex.props(styles.scroller)} />;
 }) };
 
@@ -446,7 +446,6 @@ const styles = stylex.create({
   row: { display: 'flex', flexDirection: 'column', width: '100%', minWidth: 0, maxWidth: 736, margin: '0 auto', padding: '0 max(20px, env(safe-area-inset-right)) 14px max(20px, env(safe-area-inset-left))', alignItems: 'stretch' },
   activityRow: { paddingBottom: 4 },
   conversationStart: { display: 'flex', justifyContent: 'center', paddingTop: 'calc(var(--header-height) + 12px)', paddingBottom: 4 },
-  bottomSpace: { height: 'calc(var(--composer-height) + var(--workspace-height, 0px))' },
   message: { minWidth: 0, maxWidth: '100%', flexShrink: 0 },
   user: { alignSelf: 'flex-end', backgroundColor: tokens.bubble, borderRadius: 24, padding: '12px 18px', maxWidth: '88%', fontSize: '1rem', lineHeight: 1.55 },
   userText: { fontFamily: 'var(--font-content)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },

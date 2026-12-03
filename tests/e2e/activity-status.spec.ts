@@ -103,7 +103,8 @@ test('activity keeps distinct stable subagent identities and meaningful web, cod
   ]);
 
   await page.goto(`/c/${SESSION_A}`);
-  await page.getByRole('button', { name: 'Minimize browser preview' }).click();
+  const minimizeBrowser = page.getByRole('button', { name: 'Minimize browser preview' });
+  if (await minimizeBrowser.isVisible()) await minimizeBrowser.click();
   await expect(page.getByRole('button', { name: 'Open agents, 1 active, 1 complete, 0 failed' })).toBeVisible();
   const activitySummary = page.getByText('Used subagents, browsed the web, ran actions +1 more', { exact: true });
   await activitySummary.click();

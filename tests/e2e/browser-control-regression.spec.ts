@@ -6,7 +6,7 @@ const CONTROL_ROUTE = `**/api/native/browser/tabs/${BROWSER_TAB_ID}/control?*`;
 
 async function openControlledTab(page: Page) {
   await page.goto(`/c/${SESSION_A}`);
-  await page.getByRole('button', { name: 'Expand browser preview', exact: true }).click();
+  await page.getByRole('button', { name: `Open browser preview: ${BROWSER_TAB_TITLE}`, exact: true }).click();
   const browser = page.getByRole('dialog', { name: 'Browser', exact: true });
   await expect(browser.getByRole('heading', { name: BROWSER_TAB_TITLE })).toBeVisible();
   return browser;
@@ -20,7 +20,30 @@ function acceptControl(route: Route) {
   });
 }
 
-test('opening a PiP tab enables direct page clicks and text input immediately', async ({ page }) => {
+test('the mobile browser dock waits until opened to capture a page', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'The desktop has an interactive floating preview.');
+  let shots = 0;
+  await page.route(`**/api/tabs/${BROWSER_TAB_ID}/shot?*`, route => {
+    shots += 1;
+    return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="24"><rect width="32" height="24" fill="#2166d1"/></svg>' });
+  });
+  await page.goto(`/c/${SESSION_A}`);
+  const dock = page.getByRole('region', { name: 'Browser preview' });
+  const entry = dock.getByRole('button', { name: `Open browser preview: ${BROWSER_TAB_TITLE}` });
+  await expect(entry).toBeVisible();
+  await page.waitForTimeout(1_250);
+  expect(shots).toBe(0);
+  await entry.tap();
+  const browser = page.getByRole('dialog', { name: 'Browser', exact: true });
+  await expect(browser.getByRole('img', { name: `Current view of ${BROWSER_TAB_TITLE}` })).toHaveAttribute('src', /^blob:/);
+  await browser.getByRole('button', { name: 'Close browser', exact: true }).tap();
+  await expect(entry).toBeVisible();
+  const closedShots = shots;
+  await page.waitForTimeout(1_250);
+  expect(shots).toBe(closedShots);
+});
+
+test('opening the browser from chat enables direct page clicks and text input immediately', async ({ page }) => {
   const commands: BrowserControl[] = [];
   await page.route(CONTROL_ROUTE, route => {
     commands.push(route.request().postDataJSON());
@@ -101,9 +124,8 @@ test('the selected control view receives finite snapshots without relying on a s
     await route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"><rect width="320" height="240" fill="blue"/></svg>' });
   });
   await page.goto(`/c/${SESSION_A}`);
-  await expect.poll(() => shots).toBeGreaterThan(0);
   const before = shots;
-  await page.getByRole('button', { name: 'Expand browser preview', exact: true }).click();
+  await page.getByRole('button', { name: `Open browser preview: ${BROWSER_TAB_TITLE}`, exact: true }).click();
   await expect.poll(() => shots).toBeGreaterThan(before);
   const image = page.getByRole('dialog', { name: 'Browser', exact: true }).getByRole('img', { name: `Current view of ${BROWSER_TAB_TITLE}` });
   await expect(image).toHaveAttribute('src', /^blob:/);

@@ -4,7 +4,8 @@ test('appearance responds immediately, persists fonts and colors and syncs the H
   mockAside.messages.get(SESSION_A)!.push({ seq: 2, role: 'assistant', ts: Date.now(), responseId: 'appearance-visual', blocks: [{ type: 'text', text: '```visual\n<html><body><h1>Theme preview</h1></body></html>\n```' }] });
   await page.goto(`/c/${SESSION_A}`);
   await expect(page.getByTitle('HTML visual')).toBeVisible();
-  await page.getByRole('button', { name: 'Minimize browser preview' }).click();
+  const minimizeBrowser = page.getByRole('button', { name: 'Minimize browser preview' });
+  if (await minimizeBrowser.isVisible()) await minimizeBrowser.click();
   const drawer = page.getByRole('button', { name: 'Open conversations' });
   if (await drawer.isVisible()) await drawer.click();
   await page.getByRole('button', { name: /Settings/ }).click();

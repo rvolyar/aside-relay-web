@@ -54,7 +54,8 @@ test('an ordinary browser approval can still be denied once', async ({ page, moc
   ]);
 });
 
-test('browser preview supports keyboard movement, minimize, restore, expand, and close', async ({ page }) => {
+test('browser preview supports keyboard movement, minimize, restore, expand, and close', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'The phone uses a docked browser entry.');
   await page.goto(`/c/${SESSION_A}`);
   const preview = page.getByRole('region', { name: 'Browser preview' });
   await expect(preview).toBeVisible();
@@ -80,7 +81,8 @@ test('browser preview supports keyboard movement, minimize, restore, expand, and
   await expect(preview).toBeVisible();
   const restored = await stablePreviewBox();
   expect({ x: Math.round(restored.x - moved.x), y: Math.round(restored.y - moved.y) }).toEqual({ x: 0, y: 0 });
-  await page.getByRole('button', { name: 'Minimize browser preview' }).click();
+  const minimizeBrowser = page.getByRole('button', { name: 'Minimize browser preview' });
+  if (await minimizeBrowser.isVisible()) await minimizeBrowser.click();
   await expect(page.getByRole('button', { name: 'Expand browser preview' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Restore browser preview' }).click();
   await page.getByRole('button', { name: 'Expand browser preview' }).click();
@@ -93,7 +95,8 @@ test('browser preview supports keyboard movement, minimize, restore, expand, and
 
 test('files menu opens a real artifact preview and settings theme persists', async ({ page }) => {
   await page.goto(`/c/${SESSION_A}`);
-  await page.getByRole('button', { name: 'Minimize browser preview' }).click();
+  const minimizeBrowser = page.getByRole('button', { name: 'Minimize browser preview' });
+  if (await minimizeBrowser.isVisible()) await minimizeBrowser.click();
   const drawerButton = page.getByRole('button', { name: 'Open conversations' });
   if (await drawerButton.isVisible()) await drawerButton.click();
   const sidebar = page.getByRole('complementary', { name: 'Conversations' });
@@ -128,7 +131,8 @@ test('Files retries a failed listing and previews MP3 and MP4', async ({ page, m
   });
   await page.route('**' + base + '/artifacts/*', route => route.fulfill({ status: 204 }));
   await page.goto(`/c/${SESSION_A}`);
-  await page.getByRole('button', { name: 'Minimize browser preview' }).click();
+  const minimizeBrowser = page.getByRole('button', { name: 'Minimize browser preview' });
+  if (await minimizeBrowser.isVisible()) await minimizeBrowser.click();
   const drawerButton = page.getByRole('button', { name: 'Open conversations' });
   if (await drawerButton.isVisible()) await drawerButton.click();
   await page.getByRole('button', { name: 'Options for Alpha conversation' }).click();
