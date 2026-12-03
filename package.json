@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/compress-assets.mjs",
     "typecheck": "tsc --noEmit",
     "test": "npm run test:unit && npm run test:backend && npm run test:mutations && npm run build && npm run test:smoke && npm run test:e2e",
     "test:unit": "node --test tests/unit/*.test.mjs",

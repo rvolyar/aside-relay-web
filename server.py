@@ -16,6 +16,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import mimetypes
 import re
 import secrets
 import subprocess
@@ -285,18 +286,54 @@ async def web_index():
                         headers={"Cache-Control": "no-cache"})
 
 
+def _accepts_asset_gzip(accept_encoding: str) -> bool:
+    quality = {}
+    for item in accept_encoding.split(","):
+        name, *params = item.split(";")
+        coding = name.strip().lower()
+        if coding not in {"gzip", "identity", "*"}:
+            continue
+        weight = 1.0
+        for parameter in params:
+            key, _, value = parameter.partition("=")
+            if key.strip().lower() != "q":
+                continue
+            try:
+                weight = float(value)
+            except ValueError:
+                weight = 0
+        quality[coding] = weight if 0 <= weight <= 1 else 0
+    gzip = quality.get("gzip", quality.get("*", 0))
+    return gzip > 0 and gzip >= quality.get("identity", 0)
+
+
 @app.get("/assets/{path:path}")
-async def web_asset(path: str):
+async def web_asset(path: str, request: Request):
     root = (WEB_DIST_DIR / "assets").resolve()
     asset = (root / path).resolve()
     try:
         asset.relative_to(root)
     except ValueError:
         raise HTTPException(404, "not found")
-    if not asset.is_file():
+    if asset.suffix == ".gz" or not asset.is_file():
         raise HTTPException(404, "not found")
-    return FileResponse(asset,
-                        headers={"Cache-Control": "public, max-age=31536000, immutable"})
+    headers = {
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "Vary": "Accept-Encoding",
+    }
+    encoded = asset
+    if "range" not in request.headers and _accepts_asset_gzip(request.headers.get("accept-encoding", "")):
+        gzip = asset.with_name(asset.name + ".gz").resolve()
+        if gzip.parent == asset.parent and gzip.is_file():
+            headers["Content-Encoding"] = "gzip"
+            headers["Accept-Ranges"] = "none"
+            encoded = gzip
+    response = FileResponse(encoded, media_type=mimetypes.guess_type(asset.name)[0] or "text/plain",
+                            headers=headers, stat_result=encoded.stat())
+    etags = [tag.strip().removeprefix("W/") for tag in request.headers.get("if-none-match", "").split(",")]
+    if "*" in etags or response.headers["etag"] in etags:
+        return Response(status_code=304, headers={**headers, "ETag": response.headers["etag"]})
+    return response
 
 
 @app.get("/manifest.webmanifest")
