@@ -226,6 +226,20 @@ test('typing, scrolling to the latest reply, and closing the keyboard keep the d
   await draft.fill('An unsent draft while reading the replies');
   await expect.poll(bottomGap).toBeGreaterThan(screen.height);
 
+  // Mirroring delivers a wheel gesture to the focused draft, even over the transcript.
+  const wheelOnDraft = () => draft.dispatchEvent('wheel', { deltaY: 140, bubbles: true, cancelable: true });
+  const gapBeforeWheel = await bottomGap();
+  await wheelOnDraft();
+  await expect.poll(bottomGap).toBeLessThan(gapBeforeWheel - 100);
+  await expect(draft).toBeFocused();
+
+  await draft.fill('A scrollable draft\n'.repeat(30));
+  await expect.poll(() => draft.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+  const gapWithTallDraft = await bottomGap();
+  await wheelOnDraft();
+  expect(await bottomGap()).toBeCloseTo(gapWithTallDraft, 0);
+  await draft.fill('An unsent draft while reading the replies');
+
   const scroll = await scroller.evaluate(el => new Promise<{ maxReversal: number; distance: number }>(resolve => {
     const start = el.scrollTop;
     let previous = start;
@@ -250,6 +264,14 @@ test('typing, scrolling to the latest reply, and closing the keyboard keep the d
   await page.getByRole('button', { name: 'Scroll to latest message' }).tap();
   await expect.poll(bottomGap).toBeLessThanOrEqual(3);
   await expect(draft).toBeFocused();
+  await expectKeyboardLayout(page, keyboard.offsetTop, visibleBottom);
+
+  // Input at the bottom must leave the latest reply pinned while the keyboard resizes.
+  await wheelOnDraft();
+  await setViewport(page, { ...keyboard, height: keyboard.height - 40 });
+  await expectKeyboardLayout(page, keyboard.offsetTop, visibleBottom - 40);
+  await expect.poll(bottomGap).toBeLessThanOrEqual(3);
+  await setViewport(page, keyboard);
   await expectKeyboardLayout(page, keyboard.offsetTop, visibleBottom);
 
   // Focus can leave before iOS reports that the keyboard has finished closing.

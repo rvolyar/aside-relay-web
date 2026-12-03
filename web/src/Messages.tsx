@@ -325,6 +325,37 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
   const lastHistoryScrollRef = useRef(0);
   const historyPrefetchArmedRef = useRef(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const startReadingHistory = useCallback(() => {
+    isFollowingRef.current = false;
+    historyAnchorRef.current = null;
+    historyPrefetchArmedRef.current = true;
+  }, []);
+
+  useEffect(() => {
+    if (!stabilizeScroll) return;
+    const coarsePointer = matchMedia('(pointer: coarse)');
+    function forwardDraftWheel(event: WheelEvent) {
+      const draft = event.target;
+      if (event.defaultPrevented || event.ctrlKey || !(draft instanceof HTMLTextAreaElement)
+          || !coarsePointer.matches || draft.id !== 'draft' || document.activeElement !== draft
+          || draft.scrollHeight > draft.clientHeight + 1) return;
+      const { deltaMode, deltaX, deltaY } = event;
+      if (!deltaY || Math.abs(deltaX) >= Math.abs(deltaY)) return;
+      const scroller = containerRef.current?.querySelector<HTMLElement>('#chatScroll');
+      if (!scroller) return;
+      const bottom = scroller.scrollHeight - scroller.clientHeight;
+      if (bottom <= 1 || (deltaY > 0 && scroller.scrollTop >= bottom - 1)) return;
+      // iPhone Mirroring sends wheel input to the focused textarea even when the cursor is over the chat.
+      event.preventDefault();
+      const scrollUnit = deltaMode === WheelEvent.DOM_DELTA_PAGE ? scroller.clientHeight
+        : deltaMode === WheelEvent.DOM_DELTA_LINE ? Number.parseFloat(getComputedStyle(draft).lineHeight) || 16 : 1;
+      startReadingHistory();
+      scroller.scrollBy({ top: deltaY * scrollUnit, behavior: 'instant' });
+    }
+    document.addEventListener('wheel', forwardDraftWheel, { passive: false });
+    return () => document.removeEventListener('wheel', forwardDraftWheel);
+  }, [stabilizeScroll, startReadingHistory]);
+
   useLayoutEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -430,12 +461,6 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
 
   function prefetchOlderHistory() {
     if (historyPrefetchArmedRef.current && !isFollowingRef.current && chat.olderMessageState === 'ready') void loadOlderHistory();
-  }
-
-  function startReadingHistory() {
-    isFollowingRef.current = false;
-    historyAnchorRef.current = null;
-    historyPrefetchArmedRef.current = true;
   }
 
   function jumpToLatest() {
