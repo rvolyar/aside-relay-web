@@ -138,7 +138,7 @@ export function useMessageMenu({ textForMessage, notify, ...options }: MessageMe
     },
   };
 
-  const menu = createPortal(<div ref={menuRef} hidden data-message-menu="" role="menu" aria-label="Message options" data-relay-material="menu" {...stylex.props(styles.menu)} onKeyDown={event => {
+  const menu = createPortal(<div ref={menuRef} hidden data-message-menu="" role="menu" aria-label="Message options" {...stylex.props(styles.menu)} onKeyDown={event => {
     const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button')];
     const current = buttons.findIndex(button => button === document.activeElement);
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); buttons[(current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus(); }

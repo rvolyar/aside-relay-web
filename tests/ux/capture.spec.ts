@@ -49,7 +49,6 @@ function seed(mock: MockAside, { browser = false, working = false } = {}) {
 
 async function shoot(page: Page, name: string) {
   await mkdir(output, { recursive: true });
-  if (process.env.RELAY_UX_GLASS === '1') await expect(page.locator('#composer .relay-glass-layer')).toHaveCount(1);
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: join(output, name + '.png'), scale: 'css', animations: 'disabled' });
 }
@@ -75,9 +74,6 @@ async function parkPreview(page: Page) {
 
 test.beforeEach(async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
-  if (process.env.RELAY_UX_GLASS === '1') {
-    await page.addInitScript(() => localStorage.setItem('asideRelayAppearance', JSON.stringify({ liquidGlass: true })));
-  }
 });
 
 test('read a completed reply, start a draft, and open the drawer', async ({ page, mockAside }) => {

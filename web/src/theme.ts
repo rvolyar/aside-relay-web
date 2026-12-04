@@ -53,9 +53,9 @@ export const CODE_FONTS = [
 ] as const;
 export type Appearance = {
   lightPreset: string; darkPreset: string; accent: string;
-  uiFont: string; contentFont: string; codeFont: string; liquidGlass: boolean;
+  uiFont: string; contentFont: string; codeFont: string;
 };
-const DEFAULT_APPEARANCE: Appearance = { lightPreset: 'relay', darkPreset: 'relay', accent: '', uiFont: 'system', contentFont: 'system', codeFont: 'd2coding', liquidGlass: false };
+const DEFAULT_APPEARANCE: Appearance = { lightPreset: 'relay', darkPreset: 'relay', accent: '', uiFont: 'system', contentFont: 'system', codeFont: 'd2coding' };
 
 export function loadThemeMode(): ThemeMode {
   try {
@@ -75,7 +75,7 @@ export function loadAppearance(): Appearance {
     const preset = (key: 'lightPreset' | 'darkPreset', scheme: Theme) => THEME_PRESETS.some(item => item.id === Reflect.get(value, key) && item.scheme === scheme) ? String(Reflect.get(value, key)) : 'relay';
     const font = (key: 'uiFont' | 'contentFont' | 'codeFont', choices: readonly { id: string }[]) => choices.some(item => item.id === Reflect.get(value, key)) ? String(Reflect.get(value, key)) : DEFAULT_APPEARANCE[key];
     const accent = Reflect.get(value, 'accent');
-    return { lightPreset: preset('lightPreset', 'light'), darkPreset: preset('darkPreset', 'dark'), accent: typeof accent === 'string' && /^#[\da-f]{6}$/i.test(accent) ? accent : '', uiFont: font('uiFont', UI_FONTS), contentFont: font('contentFont', UI_FONTS), codeFont: font('codeFont', CODE_FONTS), liquidGlass: Reflect.get(value, 'liquidGlass') === true };
+    return { lightPreset: preset('lightPreset', 'light'), darkPreset: preset('darkPreset', 'dark'), accent: typeof accent === 'string' && /^#[\da-f]{6}$/i.test(accent) ? accent : '', uiFont: font('uiFont', UI_FONTS), contentFont: font('contentFont', UI_FONTS), codeFont: font('codeFont', CODE_FONTS) };
   } catch { return { ...DEFAULT_APPEARANCE }; }
 }
 
@@ -90,7 +90,6 @@ export function contrastForeground(color: string) {
 
 function applyAppearance(theme: Theme, appearance: Appearance) {
   const root = document.documentElement;
-  root.toggleAttribute('data-liquid-glass', appearance.liquidGlass);
   const preset = THEME_PRESETS.find(item => item.id === (theme === 'light' ? appearance.lightPreset : appearance.darkPreset) && item.scheme === theme);
   const values: Record<string, string> = preset ? {
     '--canvas': preset.background, '--text': preset.foreground,

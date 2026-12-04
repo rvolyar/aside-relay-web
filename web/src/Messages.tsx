@@ -100,7 +100,7 @@ const messageListComponents = {
   Scroller: forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement> & { context?: MessageListContext }>(function ChatScroller({ style, context, children, ...props }, ref) {
     return <div {...props} ref={ref} id="chatScroll" role="region" aria-label="Conversation" tabIndex={0} style={style} {...stylex.props(styles.scroller)}>
       <div {...stylex.props(styles.jumpAnchor)}>
-        <AnimatePresence>{context?.showJump && <motion.button key="jump" type="button" data-relay-material="control" aria-label="Scroll to latest message" {...stylex.props(styles.jump, ui.glass)}
+        <AnimatePresence>{context?.showJump && <motion.button key="jump" type="button" aria-label="Scroll to latest message" {...stylex.props(styles.jump, ui.glass)}
           initial={{ opacity: 0, scale: .86, y: 8 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: .9, y: 6 }}
           transition={{ duration: .16 }} whileTap={{ scale: .9 }} onMouseDown={event => {
             // Blurring the draft collapses the composer and moves the arrow before click lands.

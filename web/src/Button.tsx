@@ -5,7 +5,7 @@ import { tokens } from './tokens.stylex';
 
 export function Button({ variant = 'secondary', size = 'default', type = 'button', className, ...props }: Omit<ComponentProps<typeof BaseButton>, 'className'> & { className?: string; variant?: 'secondary' | 'primary' | 'danger'; size?: 'default' | 'compact' }) {
   const appearance = stylex.props(styles.button, variant === 'primary' && styles.primary, variant === 'danger' && styles.danger, size === 'compact' && styles.compact);
-  return <BaseButton type={type} data-relay-secondary={variant === 'secondary' ? '' : undefined} {...props} className={[appearance.className, className].filter(Boolean).join(' ')} />;
+  return <BaseButton type={type} {...props} className={[appearance.className, className].filter(Boolean).join(' ')} />;
 }
 
 const styles = stylex.create({

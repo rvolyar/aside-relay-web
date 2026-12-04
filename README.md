@@ -254,8 +254,6 @@ models come from the connected Aside profile.
 
 Open **Settings → Appearance** to choose a light palette and dark palette independently.
 **System** follows your device's appearance and updates while the app is open.
-Turn on **Liquid Glass** for translucent controls, menus, and panels in either palette.
-The effect uses [Glisse](https://glisse.kelvinzhang.com/) and loads when enabled.
 The palettes cover the theme families available in the Codex desktop app, adapted to
 aside-relay's chat surfaces. The aside-relay defaults keep the white/black backgrounds
 and purple accent. Each preset supplies its own accent; **Primary color** overrides it,

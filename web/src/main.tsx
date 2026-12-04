@@ -2,7 +2,6 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { applyTheme, loadTheme, applyTextSize, loadTextSize } from './theme';
 import './global.css';
-import './liquid-glass.css';
 
 applyTheme(loadTheme());
 applyTextSize(loadTextSize());

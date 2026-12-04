@@ -40,7 +40,7 @@ export function Dialog({ title, description, back, children, onClose, initialFoc
     <BaseDialog.Portal container={portalContainer}>
       <BaseDialog.Backdrop data-app-dialog-backdrop="" {...stylex.props(styles.backdrop)} />
       <BaseDialog.Viewport ref={viewportRef} {...stylex.props(styles.viewport)}>
-        <BaseDialog.Popup data-app-dialog="" data-relay-material="panel" {...stylex.props(styles.popup)} initialFocus={initialFocus} onKeyDown={event => { if (event.key === 'Tab') event.stopPropagation(); }} finalFocus={() => {
+        <BaseDialog.Popup data-app-dialog="" {...stylex.props(styles.popup)} initialFocus={initialFocus} onKeyDown={event => { if (event.key === 'Tab') event.stopPropagation(); }} finalFocus={() => {
           if (portalContainer instanceof HTMLDialogElement && portalContainer.open) return returnFocus?.isConnected && portalContainer.contains(returnFocus) ? returnFocus : portalContainer.querySelector<HTMLElement>('button:not([data-overlay-backdrop]):not(:disabled)');
           return resolveDialogReturnFocus(returnFocus, title);
         }}>
