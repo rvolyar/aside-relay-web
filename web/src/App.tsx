@@ -8,6 +8,7 @@ import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/
 import { useChat } from './chat';
 import { isRecord } from './responses';
 import { usePushNotifications } from './notifications';
+import { isIOSHomeScreenApp, navigateRelay } from './relayNavigation';
 import type { ChatSession, Toast, RunOptions } from './types';
 import { tokens } from './tokens.stylex';
 import { Sidebar, useSidebarMetadata } from './Sidebar';
@@ -35,6 +36,7 @@ const TOAST_ERROR_DURATION = 6_000;
 const TOAST_HIDDEN = { opacity: 0, y: -16, scale: .96 };
 const SWIPE_AXIS_THRESHOLD = 10;
 const DRAWER_SWIPE_DISTANCE = 48;
+const BROWSER_SWIPE_EDGE_INSET = 24;
 const DRAWER_SLIDE_SECONDS = .22;
 const DRAWER_FADE_SECONDS = .12;
 const DRAWER_OFFSCREEN = 'translate3d(-100%, 0, 0)';
@@ -160,7 +162,7 @@ export function App() {
   function newChat() { chat.newChat(); setRunOptions(undefined); setRevision(value => value + 1); setDrawer(false); setMenuSession(undefined); changeAtBottom(true); }
   function newIncognitoChat() { newChat(); setRunOptions({ mode: 'incognito' }); }
   function openSession(id: string) { if (id !== chat.sessionId) void chat.openSession(id); setRunOptions(undefined); setRevision(value => value + 1); setDrawer(false); setMenuSession(undefined); changeAtBottom(true); }
-  function openPanel(next: Panel, targetId?: string) { const sessionId = targetId ?? chat.sessionId; const path = next === 'browser' ? '/tabs' : next === 'files' && sessionId ? '/files?session=' + encodeURIComponent(sessionId) : '/' + next; setBrowserTarget(next === 'browser' ? targetId : undefined); if (next === 'files') setFilesSessionId(sessionId); setPanel(next); setDrawer(false); if (panel) history.replaceState({ panel: next }, '', path); else history.pushState({ panel: next }, '', path); }
+  function openPanel(next: Panel, targetId?: string) { const sessionId = targetId ?? chat.sessionId; const path = next === 'browser' ? '/tabs' : next === 'files' && sessionId ? '/files?session=' + encodeURIComponent(sessionId) : '/' + next; setBrowserTarget(next === 'browser' ? targetId : undefined); if (next === 'files') setFilesSessionId(sessionId); setPanel(next); setDrawer(false); if (panel) history.replaceState({ panel: next }, '', path); else navigateRelay(path, { panel: next }); }
   function closePanel() { setPanel(undefined); setBrowserTarget(undefined); history.replaceState({}, '', chat.sessionId ? '/c/' + encodeURIComponent(chat.sessionId) : '/'); }
   function composeContext({ text }: { messageId: string; text: string }) { setDraft(current => `${text.split('\n').map(line => '> ' + line).join('\n')}\n\n${current}`); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('#draft')?.focus({ preventScroll: true })); }
   function askSidechat(context: { messageId: string; text: string }) { setSidechatPrompt(''); setSidechat(context); }
@@ -197,10 +199,11 @@ export function App() {
       swipe = undefined;
       const target = event.target;
       if (event.touches.length !== 1 || !(target instanceof Element) || !isMobileLayout) return;
+      const touch = event.touches[0];
+      if (!isIOSHomeScreenApp() && (touch.clientX < BROWSER_SWIPE_EDGE_INSET || touch.clientX >= window.innerWidth - BROWSER_SWIPE_EDGE_INSET)) return;
       if (target.closest('input, textarea, select, [contenteditable="true"], [data-selectable="true"], [aria-label="Live browser preview"], [popover], [data-message-menu]') || horizontalScroller(target)) return;
       const dialog = target.closest('dialog, [data-app-dialog]');
       if (dialog ? dialog.getAttribute('aria-label') !== 'Conversation menu' : !target.closest('main[aria-label="Chat"]')) return;
-      const touch = event.touches[0];
       swipe = { id: touch.identifier, x: touch.clientX, y: touch.clientY, horizontal: false };
     }
     function moveSwipe(event: TouchEvent) {
@@ -264,7 +267,7 @@ export function App() {
       let target: URL;
       try { target = new URL(url, location.origin); } catch { return; }
       if (target.origin !== location.origin || !/^\/c\/[A-Za-z0-9]{12,32}$/.test(target.pathname)) return;
-      if (location.pathname !== target.pathname) history.pushState({}, '', target.pathname);
+      if (location.pathname !== target.pathname) navigateRelay(target.pathname);
       setPanel(undefined); setBrowserTarget(undefined); setDrawer(false); setMenuSession(undefined); setRenameTarget(undefined); setDeleteTarget(undefined); setZoom(undefined);
       openSession(target.pathname.slice(3));
       event.ports[0]?.postMessage(target.pathname);

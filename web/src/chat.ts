@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { formatRequestError } from "./errors"
+import { navigateRelay } from "./relayNavigation"
 import { useAutoRefresh } from "./useAutoRefresh"
 import { SESSION_CHANGE_EVENT } from "./ui"
 import {
@@ -617,7 +618,7 @@ export const useChat = (): UseChat => {
         shouldNavigate &&
         location.pathname !== `/c/${encodeURIComponent(selectedSessionId)}`
       ) {
-        history.pushState({}, "", `/c/${encodeURIComponent(selectedSessionId)}`)
+        navigateRelay(`/c/${encodeURIComponent(selectedSessionId)}`)
       }
       try {
         const exists = await fetchMessages(selectedSessionId, generation)
@@ -721,7 +722,7 @@ export const useChat = (): UseChat => {
     nextSeqRef.current = 0
     offsetRef.current = 0
     storeSessionSelection()
-    if (location.pathname !== "/") history.pushState({}, "", "/")
+    if (location.pathname !== "/") navigateRelay("/")
   }, [cancelPendingRequests, releaseQueueEdit, resetMessageHistory, retireLiveAssistant, sendSocket])
 
   const settlePendingRequest = useCallback(
@@ -768,7 +769,7 @@ export const useChat = (): UseChat => {
         storeSessionSelection(acceptedSessionId)
         nextSeqRef.current = 0
         offsetRef.current = 0
-        history.pushState({}, "", `/c/${encodeURIComponent(acceptedSessionId)}`)
+        navigateRelay(`/c/${encodeURIComponent(acceptedSessionId)}`)
         void fetchMessages(acceptedSessionId, generation).catch(() => {
           if (
             generation === openGenerationRef.current &&
@@ -1272,7 +1273,7 @@ export const useChat = (): UseChat => {
             bindStartingQueue({ sessionId: result.sessionId, previousGeneration: generation, generation })
             storeSessionSelection(result.sessionId)
             subscribe(result.sessionId)
-            history.pushState({}, "", `/c/${encodeURIComponent(result.sessionId)}`)
+            navigateRelay(`/c/${encodeURIComponent(result.sessionId)}`)
           }
           activeRunIdsRef.current.set(result.sessionId, result.runId)
           setRunningSessionIds((current) =>
