@@ -113,7 +113,7 @@ export function ModelPicker({ selection, disabled, isRunning }: {
   const open = () => { selection.reload(); setOpen(true); };
 
   return <>
-    <button type="button" aria-label={'Choose model, ' + name + (thinkingLabel ? ', ' + thinkingLabel : '')} aria-haspopup="dialog" aria-expanded={isOpen} disabled={disabled || selection.isUpdating} {...stylex.props(styles.trigger, ui.glass)} onPointerDown={event => { if (event.pointerType === 'touch') { event.preventDefault(); if (!disabled && !selection.isUpdating) open(); } }} onClick={open}>
+    <button type="button" data-relay-material="control" aria-label={'Choose model, ' + name + (thinkingLabel ? ', ' + thinkingLabel : '')} aria-haspopup="dialog" aria-expanded={isOpen} disabled={disabled || selection.isUpdating} {...stylex.props(styles.trigger, ui.glass)} onPointerDown={event => { if (event.pointerType === 'touch') { event.preventDefault(); if (!disabled && !selection.isUpdating) open(); } }} onClick={open}>
       <span {...stylex.props(styles.triggerText)}><span {...stylex.props(styles.name)}>{name}</span>{thinkingLabel && <span {...stylex.props(styles.effort)}>{thinkingLabel}</span>}</span><ChevronDown size={13} strokeWidth={ICON_STROKE} aria-hidden="true" />
     </button>
     <AnimatePresence>{isOpen && <Dialog key="models" title="Models" onClose={close}>

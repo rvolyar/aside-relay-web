@@ -52,7 +52,7 @@ export function PopoverMenu({ anchor, point, label, children, onClose }: {
       window.removeEventListener('resize', onClose); window.visualViewport?.removeEventListener('resize', onClose);
     };
   }, [anchor, onClose]);
-  return createPortal(<div ref={ref} tabIndex={-1} popover="manual" role="menu" aria-label={label} className={[stylex.props(styles.menu).className, 'session-menu'].join(' ')} onKeyDown={event => {
+  return createPortal(<div ref={ref} tabIndex={-1} popover="manual" role="menu" aria-label={label} data-relay-material="menu" className={[stylex.props(styles.menu).className, 'session-menu'].join(' ')} onKeyDown={event => {
     const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
     const current = buttons.findIndex(button => button === document.activeElement);
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); buttons[(current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus(); }

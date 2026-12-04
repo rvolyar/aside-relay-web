@@ -212,7 +212,7 @@ export function Sidebar({ chat, drafts, isDrawer, onClose, onNew, onNewIncognito
     try { localStorage.setItem(SHOW_PINNED_KEY, visible ? '1' : '0'); }
     catch { /* The current view still works without persistent storage. */ }
   }
-  return <aside {...stylex.props(styles.sidebar)} aria-label="Conversations" onPointerDown={event => {
+  return <aside data-relay-sidebar={isDrawer ? 'drawer' : 'desktop'} {...stylex.props(styles.sidebar)} aria-label="Conversations" onPointerDown={event => {
     cancelPress(); hasLongPressed.current = false;
     if (event.button !== 0 || !event.isPrimary) return;
     const target = targetFor(event.target); if (!target) return;

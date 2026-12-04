@@ -149,7 +149,7 @@ export function BrowserLive({ sessionId, request, onOpen, isVisible, isBrowserOp
   }
 
   if (compact) return shouldShow && tab ? (
-    <div role="region" aria-label="Browser preview" inert={!isVisible} style={{ visibility: isVisible ? 'visible' : 'hidden' }} {...stylex.props(styles.compact)}>
+    <div role="region" aria-label="Browser preview" data-relay-material="panel" inert={!isVisible} style={{ visibility: isVisible ? 'visible' : 'hidden' }} {...stylex.props(styles.compact)}>
       <button type="button" aria-label={`Open browser preview: ${tab.title || 'Browser'}`} aria-haspopup="dialog" {...stylex.props(styles.compactOpen)} onClick={() => onOpen(tab.targetId)}>
         <AppWindow size={19} strokeWidth={ICON_STROKE} aria-hidden="true" />
         <span {...stylex.props(styles.compactLabel)}>
@@ -162,8 +162,8 @@ export function BrowserLive({ sessionId, request, onOpen, isVisible, isBrowserOp
     </div>
   ) : null;
 
-  return <div ref={boundsRef} inert={!isVisible} style={{ visibility: isVisible ? 'visible' : 'hidden' }} {...stylex.props(styles.bounds)}><AnimatePresence>{shouldShow && tab && <motion.div ref={previewRef} role="region" aria-label="Browser preview" {...stylex.props(styles.preview)} style={{ x, y }} initial={{ scale: shouldReduceMotion ? 1 : .92 }} animate={{ scale: 1 }} exit={{ scale: shouldReduceMotion ? 1 : .92 }} transition={{ duration: .18 }} drag dragControls={dragControls} dragListener={false} dragConstraints={boundsRef} dragElastic={0} dragMomentum={false} onDragStart={() => { isDraggingRef.current = true; }} onDragEnd={savePosition}>
-    <div {...stylex.props(styles.top)}>
+  return <div ref={boundsRef} inert={!isVisible} style={{ visibility: isVisible ? 'visible' : 'hidden' }} {...stylex.props(styles.bounds)}><AnimatePresence>{shouldShow && tab && <motion.div ref={previewRef} role="region" aria-label="Browser preview" data-relay-material="panel" {...stylex.props(styles.preview)} style={{ x, y }} initial={{ scale: shouldReduceMotion ? 1 : .92 }} animate={{ scale: 1 }} exit={{ scale: shouldReduceMotion ? 1 : .92 }} transition={{ duration: .18 }} drag dragControls={dragControls} dragListener={false} dragConstraints={boundsRef} dragElastic={0} dragMomentum={false} onDragStart={() => { isDraggingRef.current = true; }} onDragEnd={savePosition}>
+    <div data-relay-material="control" {...stylex.props(styles.top)}>
       <button type="button" aria-label={`Open browser preview: ${tab.title || 'Browser'}`} aria-description="Drag to move, or use the arrow keys." aria-haspopup="dialog" {...stylex.props(styles.handle)} onPointerDown={startDrag} onKeyDown={moveWithKeyboard} onClick={openPreview}><span {...stylex.props(styles.title)}>{tab.title || 'Browser'}</span></button>
       {websiteUrl && <a href={websiteUrl} target="_blank" rel="noopener noreferrer external" aria-label={OPEN_IN_BROWSER_LABEL} title={OPEN_IN_BROWSER_LABEL} {...stylex.props(styles.control)}><ExternalLink size={15} strokeWidth={ICON_STROKE} aria-hidden="true" /></a>}
       <button type="button" aria-label={isMinimized ? 'Restore browser preview' : 'Minimize browser preview'} aria-expanded={!isMinimized} {...stylex.props(styles.control)} onClick={() => setMinimized(current => !current)}>{isMinimized ? <Maximize2 size={15} strokeWidth={ICON_STROKE} aria-hidden="true" /> : <Minus size={17} strokeWidth={ICON_STROKE} aria-hidden="true" />}</button>

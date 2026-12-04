@@ -362,7 +362,7 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
     )
   })
 
-  const browserTypeBar = canControl && <form {...stylex.props(styles.typeBar)} onSubmit={event => {
+  const browserTypeBar = canControl && <form data-relay-material="control" {...stylex.props(styles.typeBar)} onSubmit={event => {
     event.preventDefault()
     const text = controlText
     if (!text) return
@@ -397,7 +397,7 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
 
       {selectedTab ? (
         <div {...stylex.props(styles.detail)}>
-          <form {...stylex.props(styles.addressBar)} onSubmit={event => {
+          <form data-relay-material="control" {...stylex.props(styles.addressBar)} onSubmit={event => {
             event.preventDefault()
             const url = getWebsiteUrl(address)
             if (!url) return notify("Enter a full http:// or https:// URL.", "error")
@@ -481,7 +481,7 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
             <Button size="compact" variant={listMode === "bookmarks" ? "primary" : undefined} onClick={() => setListMode("bookmarks")}><Bookmark size={16} />Bookmarks</Button>
           </div>
           <div {...stylex.props(styles.searchRow)}>
-            <label {...stylex.props(styles.searchBox)}>
+            <label data-relay-material="control" {...stylex.props(styles.searchBox)}>
               <Search size={18} strokeWidth={ICON_STROKE} />
               <span {...stylex.props(styles.srOnly)}>Search tabs</span>
               <input ref={searchInputRef} {...stylex.props(styles.searchInput)} value={query} placeholder={`Search ${listMode}`} onChange={(event) => setQuery(event.target.value)} />

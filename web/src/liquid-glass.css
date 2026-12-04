@@ -1,0 +1,120 @@
+html[data-liquid-glass] {
+  --relay-glass-rim: color-mix(in srgb, var(--text) 15%, transparent);
+  --relay-glass-light: rgb(255 255 255 / .82);
+  --relay-glass-shadow: rgb(18 12 35 / .11);
+  --relay-glass-panel: color-mix(in srgb, var(--canvas) 98%, transparent);
+  --relay-glass-control: color-mix(in srgb, var(--surface) 77%, transparent);
+  --relay-glass-accent: color-mix(in srgb, var(--primary) 13%, var(--canvas));
+  --relay-glass-sheen: linear-gradient(158deg, color-mix(in srgb, var(--relay-glass-light) 55%, transparent), transparent 54%);
+  --relay-glass-edge: inset 0 1px 0 var(--relay-glass-light), inset 0 0 0 1px var(--relay-glass-rim);
+}
+
+html[data-liquid-glass][data-theme="dark"] {
+  --relay-glass-rim: color-mix(in srgb, var(--text) 23%, transparent);
+  --relay-glass-light: rgb(255 255 255 / .23);
+  --relay-glass-shadow: rgb(0 0 0 / .45);
+  --relay-glass-panel: color-mix(in srgb, var(--surface) 98%, transparent);
+  --relay-glass-control: color-mix(in srgb, var(--surface) 82%, transparent);
+  --relay-glass-accent: color-mix(in srgb, var(--primary) 18%, var(--surface));
+}
+
+html[data-liquid-glass] #header {
+  background-image: linear-gradient(180deg, transparent 22%, var(--canvas)), linear-gradient(95deg, var(--relay-glass-accent), var(--canvas) 94%);
+}
+
+html[data-liquid-glass] [data-relay-material="panel"],
+html[data-liquid-glass] [data-relay-material="menu"] {
+  background-color: var(--relay-glass-panel);
+  background-image: linear-gradient(155deg, color-mix(in srgb, var(--primary) 6%, transparent), transparent 45%), var(--relay-glass-sheen);
+  border-color: var(--relay-glass-rim);
+  box-shadow: var(--relay-glass-edge), 0 12px 44px var(--relay-glass-shadow);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  backdrop-filter: blur(14px) saturate(135%);
+}
+
+html[data-liquid-glass] [data-relay-material="control"],
+html[data-liquid-glass] [data-relay-material="lens"] {
+  background-color: var(--relay-glass-control);
+  background-image: var(--relay-glass-sheen);
+  border-color: var(--relay-glass-rim);
+  box-shadow: var(--relay-glass-edge), 0 4px 15px var(--relay-glass-shadow);
+}
+
+html[data-liquid-glass] [data-relay-material="lens"] {
+  position: relative;
+  isolation: isolate;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--relay-glass-edge), 0 3px 11px var(--relay-glass-shadow);
+}
+
+html[data-liquid-glass] [data-relay-material="lens"]:has(> .relay-glass-layer) {
+  background-color: transparent;
+  background-image: none;
+}
+
+.relay-glass-backdrop,
+.relay-glass-layer.lg-glass {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+}
+
+.relay-glass-backdrop {
+  z-index: -2;
+  background-image: linear-gradient(145deg, var(--canvas) 0%, var(--relay-glass-accent) 62%, var(--canvas) 100%);
+}
+
+.relay-glass-layer.lg-glass {
+  z-index: -1;
+  --lg-glass: var(--relay-glass-control);
+  --lg-edge: var(--relay-glass-rim);
+  --lg-drop: transparent;
+  --lg-blur: 9px;
+  --lg-glass-bend: .75;
+  --lg-glass-dispersion: .18;
+  --lg-rim-shine: .08;
+}
+
+html[data-liquid-glass]:not([data-theme="dark"]) .relay-glass-layer.lg-glass[data-drawn] {
+  opacity: .22;
+}
+
+html[data-liquid-glass] [data-relay-drawer] {
+  border-radius: 0 24px 24px 0;
+  overflow: hidden;
+}
+
+html[data-liquid-glass] [data-relay-sidebar="drawer"] {
+  background-color: transparent;
+}
+
+html[data-liquid-glass] [data-relay-sidebar="desktop"] {
+  background-image: linear-gradient(149deg, var(--relay-glass-accent), transparent 43%), var(--relay-glass-sheen);
+}
+
+html[data-liquid-glass] [data-relay-material="panel"] [data-relay-secondary] {
+  background-color: var(--relay-glass-control);
+  border-color: var(--relay-glass-rim);
+  box-shadow: inset 0 1px 0 var(--relay-glass-light);
+}
+
+html[data-liquid-glass] :is(button[data-relay-material="control"], [data-relay-material="panel"] [data-relay-secondary]):not(:disabled):hover {
+  background-color: var(--hover);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  html[data-liquid-glass] [data-relay-material],
+  html[data-liquid-glass] [data-relay-material="lens"]:has(> .relay-glass-layer),
+  html[data-liquid-glass] [data-relay-material="panel"] [data-relay-secondary] {
+    background-color: var(--surface);
+    background-image: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .relay-glass-backdrop,
+  .relay-glass-layer.lg-glass {
+    display: none;
+  }
+}
