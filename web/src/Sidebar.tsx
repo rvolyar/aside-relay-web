@@ -1,8 +1,7 @@
 import { parseProjects } from './responses';
 import { APP_NAME } from './brand';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
-import { motion, useReducedMotion } from 'motion/react';
 import { Virtuoso } from 'react-virtuoso';
 import { ArrowDownUp, Check, ChevronDown, ChevronRight, Ellipsis, EyeOff, Grid2X2, List, Pin, Plus, Search, Settings2, X } from 'lucide-react';
 import type { ChatSession, SessionSettings, UseChat } from './types';
@@ -15,6 +14,8 @@ import { useAutoRefresh } from './useAutoRefresh';
 
 const NATIVE_PAGE_SIZE = 50;
 const NATIVE_REFRESH_INTERVAL_MS = 5_000;
+const SHORT_RECENT_LIST_LIMIT = 20;
+const INITIAL_METADATA_WAIT_MS = 1_000;
 const SHOW_PINNED_KEY = 'aside-relay:show-pinned';
 const STATUS_FILTERS = [
   { id: 'running', label: 'Running' },
@@ -25,6 +26,7 @@ const STATUS_FILTERS = [
 ];
 
 type Project = ReturnType<typeof parseProjects>[number];
+const NO_PROJECTS: Project[] = [];
 type SidebarQuery = {
   view: 'active' | 'archived';
   sort: 'newest' | 'oldest';
@@ -35,30 +37,61 @@ type SidebarQuery = {
 type SidebarSession = ChatSession & { archived?: boolean; projectId?: string; statusLabel?: string; suspensionKind?: string };
 type SidebarRow = { kind: 'heading'; key: string; title: string } | { kind: 'session'; session: SidebarSession } | { kind: 'more' };
 
-export function Sidebar({ chat, drafts, isDrawer, onClose, onNew, onNewIncognito, onOpen, onSettings, onBrowser, onMenu }: {
-  chat: UseChat; drafts: Readonly<Record<string, string>>; isDrawer?: boolean; onClose?: () => void; onNew: () => void; onNewIncognito?: () => void; onOpen: (id: string) => void; onSettings: () => void; onBrowser: () => void; onMenu: (target: SessionMenuTarget) => void;
-}) {
-  const shouldReduceMotion = useReducedMotion();
-  const [isShowingAll, setShowingAll] = useState(false);
-  const [recentLimit, setRecentLimit] = useState(DEFAULT_RECENT_CHAT_LIMIT);
+// Keep metadata available between drawer opens so the visible rows can be laid out immediately.
+export function useSidebarMetadata({ request, isReady, authError }: Pick<UseChat, 'request' | 'isReady' | 'authError'>) {
+  const [recentLimit, setRecentLimit] = useState<number>();
+  const [projects, setProjects] = useState<Project[]>();
+  const [didWaitForMetadata, setDidWaitForMetadata] = useState(false);
+  const [projectRevision, setProjectRevision] = useState(0);
+  const refreshProjects = useCallback(() => setProjectRevision(revision => revision + 1), []);
+  const isLoading = isReady && !authError && !didWaitForMetadata && (recentLimit === undefined || projects === undefined);
+
   useEffect(() => {
-    if (!chat.isReady || chat.authError) return;
+    if (!isLoading) return;
+    const timer = window.setTimeout(() => setDidWaitForMetadata(true), INITIAL_METADATA_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [isLoading]);
+
+  useEffect(() => {
+    if (!isReady || authError) return;
     const controller = new AbortController();
     let generation = 0;
     async function refreshPreference() {
       const currentGeneration = ++generation;
       try {
-        const response = await chat.request('/api/native/workspace/preferences', { signal: controller.signal });
+        const response = await request('/api/native/workspace/preferences', { signal: controller.signal });
         const value: unknown = await response.json();
         const preference = typeof value === 'object' && value !== null ? Reflect.get(value, 'sidebarRecentChatLimit') : undefined;
         const limit = typeof preference === 'string' ? Number(preference) : preference;
-        if (currentGeneration === generation && typeof limit === 'number' && Number.isSafeInteger(limit) && limit >= 1 && limit <= 50) setRecentLimit(limit);
+        if (!controller.signal.aborted && currentGeneration === generation && typeof limit === 'number' && Number.isSafeInteger(limit) && limit >= 1 && limit <= 50) setRecentLimit(limit);
       } catch { /* Preserve the last known preference while disconnected. */ }
+      finally {
+        if (!controller.signal.aborted && currentGeneration === generation) setRecentLimit(current => current ?? DEFAULT_RECENT_CHAT_LIMIT);
+      }
     }
     void refreshPreference();
     window.addEventListener('aside:preferences-changed', refreshPreference);
     return () => { controller.abort(); window.removeEventListener('aside:preferences-changed', refreshPreference); };
-  }, [chat.request, chat.isReady, chat.authError]);
+  }, [request, isReady, authError]);
+
+  useEffect(() => {
+    if (!isReady || authError) return;
+    const controller = new AbortController();
+    void request('/api/native/projects', { cache: 'no-store', signal: controller.signal })
+      .then(response => response.json())
+      .then(value => { if (!controller.signal.aborted) setProjects(parseProjects(value)); })
+      .catch(() => { if (!controller.signal.aborted) setProjects(current => current ?? NO_PROJECTS); });
+    return () => controller.abort();
+  }, [request, isReady, authError, projectRevision]);
+
+  return { projects: projects ?? NO_PROJECTS, recentLimit: recentLimit ?? DEFAULT_RECENT_CHAT_LIMIT, isLoading, refreshProjects };
+}
+
+export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNewIncognito, onOpen, onSettings, onBrowser, onMenu }: {
+  chat: UseChat; drafts: Readonly<Record<string, string>>; metadata: ReturnType<typeof useSidebarMetadata>; isDrawer?: boolean; onClose?: () => void; onNew: () => void; onNewIncognito?: () => void; onOpen: (id: string) => void; onSettings: () => void; onBrowser: () => void; onMenu: (target: SessionMenuTarget) => void;
+}) {
+  const { projects, recentLimit, refreshProjects } = metadata;
+  const [isShowingAll, setShowingAll] = useState(false);
   const [view, setView] = useState<'active' | 'archived'>('active');
   const [layout, setLayout] = useState<'list' | 'card'>('list');
   const [sort, setSort] = useState<'newest' | 'oldest'>('newest');
@@ -72,7 +105,6 @@ export function Sidebar({ chat, drafts, isDrawer, onClose, onNew, onNewIncognito
   const [nativeSessions, setNativeSessions] = useState<SidebarSession[]>([]);
   const [resolvedQuery, setResolvedQuery] = useState('');
   const [nextCursor, setNextCursor] = useState<number | null>(null);
-  const [projects, setProjects] = useState<Project[]>([]);
   const [isLoadingNative, setLoadingNative] = useState(false);
   const [isLoadingMoreNative, setLoadingMoreNative] = useState(false);
   const [nativeError, setNativeError] = useState(false);
@@ -156,17 +188,9 @@ export function Sidebar({ chat, drafts, isDrawer, onClose, onNew, onNewIncognito
     window.addEventListener(SESSION_CHANGE_EVENT, refresh);
     return () => window.removeEventListener(SESSION_CHANGE_EVENT, refresh);
   }, []);
-  useEffect(() => {
-    if (!chat.isReady || chat.authError) return;
-    const controller = new AbortController();
-    void chat.request('/api/native/projects', { cache: 'no-store', signal: controller.signal })
-      .then(response => response.json())
-      .then(value => { if (!controller.signal.aborted) setProjects(parseProjects(value)); })
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, [chat.request, chat.isReady, chat.authError, isShowingAll]);
   const isCurrentQuery = resolvedQuery === activeQuery;
-  const currentSessions = isExpanded
+  const isLoadingRecent = isDrawer && !isExpanded && metadata.isLoading;
+  const currentSessions = isLoadingRecent ? [] : isExpanded
     ? (isCurrentQuery ? nativeSessions.filter(session => !!session.archived === (view === 'archived')) : [])
     : [...pinnedSessions, ...recentSessions.slice(0, recentLimit)];
   const visibleSessions = currentSessions.filter(session => showPinned || !session.isPinned || session.unread);
@@ -203,6 +227,21 @@ export function Sidebar({ chat, drafts, isDrawer, onClose, onNew, onNewIncognito
   }
   const rows = projectRows(visibleSessions, projects, sort, view === 'active');
   if (isExpanded && isCurrentQuery && (nextCursor != null || isLoadingMoreNative)) rows.push({ kind: 'more' });
+  const useSimpleList = !!isDrawer && !isExpanded && rows.length > 0 && rows.length <= SHORT_RECENT_LIST_LIMIT;
+
+  function renderRow(row: SidebarRow) {
+    if (row.kind === 'heading') return <h2 {...stylex.props(styles.group)}>{row.title}</h2>;
+    if (row.kind === 'more') return <Button {...stylex.props(styles.more)} disabled={isLoadingMoreNative} onClick={() => { void loadMoreNative(); }}>{isLoadingMoreNative ? 'Loading…' : 'Show more'}<ChevronRight size={16} /></Button>;
+    const session = row.session;
+    const hasDraft = !!drafts[session.id]?.trim();
+    const isRunning = session.status === 'running' || session.id === chat.sessionId && chat.isRunning;
+    const needsAttention = !!session.suspensionKind || session.status === 'suspended' || session.status === 'waiting';
+    return <div {...stylex.props(styles.session, layout === 'card' && styles.card, session.id === chat.sessionId && styles.selected)}>
+      <button data-session-id={session.id} {...stylex.props(styles.sessionButton, layout === 'card' && styles.cardButton)} title={session.statusLabel ? `${session.title || 'Untitled conversation'} · ${session.statusLabel}` : session.title || 'Untitled conversation'} aria-current={session.id === chat.sessionId ? 'page' : undefined} aria-description={hasDraft ? 'Unsent draft' : undefined} onClick={() => onOpen(session.id)}><span {...stylex.props(styles.sessionCopy)}><span {...stylex.props(styles.sessionTitle)}>{session.title || 'Untitled conversation'}</span>{layout === 'card' && session.statusLabel && <span {...stylex.props(styles.statusLabel)}>{session.statusLabel}</span>}</span>{hasDraft && <span aria-hidden="true" {...stylex.props(styles.draftBadge)}>Draft</span>}{session.isPinned && <Pin {...stylex.props(styles.pin)} size={13} strokeWidth={ICON_STROKE} aria-label="Pinned" />}{isRunning ? <span {...stylex.props(styles.status)} role="img" aria-label="Running"><span {...stylex.props(styles.spinner)} aria-hidden="true" /></span> : needsAttention ? <span {...stylex.props(styles.status)} role="img" aria-label={session.statusLabel || 'Needs attention'}><span {...stylex.props(styles.attention)} /></span> : session.status === 'errored' ? <span {...stylex.props(styles.status)} role="img" aria-label={session.statusLabel || 'Task failed'}><span {...stylex.props(styles.failed)} /></span> : session.unread && session.id !== chat.sessionId ? <span {...stylex.props(styles.status)} role="img" aria-label="Unread"><span {...stylex.props(styles.indicator)} /></span> : undefined}</button>
+      <button type="button" {...stylex.props(styles.options)} aria-label={'Options for ' + (session.title || 'conversation')} aria-haspopup="menu" onClick={event => onMenu({ id: session.id, title: session.title, anchor: event.currentTarget, archived: session.archived, projectId: session.projectId, unread: session.unread, status: session.status })}><Ellipsis size={17} strokeWidth={ICON_STROKE} aria-hidden="true" /></button>
+    </div>;
+  }
+
   const projectFilters = [
     { id: null, label: 'No project' },
     ...projects.filter(project => !project.archivedAt || view === 'archived').map(project => ({ id: project.id, label: project.name })),
@@ -258,26 +297,22 @@ export function Sidebar({ chat, drafts, isDrawer, onClose, onNew, onNewIncognito
     {filterMenu?.kind === 'statuses' && <FilterMenu anchor={filterMenu.anchor} label="Statuses" allLabel="All statuses"
       options={STATUS_FILTERS} selected={statuses} onChange={setStatuses} onClose={() => setFilterMenu(undefined)} />}
     <div {...stylex.props(styles.list)}>
-      {rows.length > 0 && <Virtuoso data={rows} initialItemCount={12} defaultItemHeight={layout === 'card' ? 76 : 50} increaseViewportBy={150} style={{ height: '100%' }} computeItemKey={(_, row) => row.kind === 'heading' ? row.key : row.kind === 'more' ? 'load-more' : `session:${row.session.id}`} components={recentSessionListComponents} itemContent={(_, row) => {
-        if (row.kind === 'heading') return <h2 {...stylex.props(styles.group)}>{row.title}</h2>;
-        if (row.kind === 'more') return <Button {...stylex.props(styles.more)} disabled={isLoadingMoreNative} onClick={() => { void loadMoreNative(); }}>{isLoadingMoreNative ? 'Loading…' : 'Show more'}<ChevronRight size={16} /></Button>;
-        const session = row.session;
-        const hasDraft = !!drafts[session.id]?.trim();
-        const isRunning = session.status === 'running' || session.id === chat.sessionId && chat.isRunning;
-        const needsAttention = !!session.suspensionKind || session.status === 'suspended' || session.status === 'waiting';
-        return <div {...stylex.props(styles.session, layout === 'card' && styles.card, session.id === chat.sessionId && styles.selected)}>
-          <button data-session-id={session.id} {...stylex.props(styles.sessionButton, layout === 'card' && styles.cardButton)} title={session.statusLabel ? `${session.title || 'Untitled conversation'} · ${session.statusLabel}` : session.title || 'Untitled conversation'} aria-current={session.id === chat.sessionId ? 'page' : undefined} aria-description={hasDraft ? 'Unsent draft' : undefined} onClick={() => onOpen(session.id)}><span {...stylex.props(styles.sessionCopy)}><span {...stylex.props(styles.sessionTitle)}>{session.title || 'Untitled conversation'}</span>{layout === 'card' && session.statusLabel && <span {...stylex.props(styles.statusLabel)}>{session.statusLabel}</span>}</span>{hasDraft && <span aria-hidden="true" {...stylex.props(styles.draftBadge)}>Draft</span>}{session.isPinned && <Pin {...stylex.props(styles.pin)} size={13} strokeWidth={ICON_STROKE} aria-label="Pinned" />}{isRunning ? <span {...stylex.props(styles.status)} role="img" aria-label="Running"><motion.span {...stylex.props(styles.spinner)} aria-hidden="true" animate={shouldReduceMotion ? undefined : { rotate: 360 }} transition={{ duration: .8, repeat: Infinity, ease: 'linear' }} /></span> : needsAttention ? <span {...stylex.props(styles.status)} role="img" aria-label={session.statusLabel || 'Needs attention'}><span {...stylex.props(styles.attention)} /></span> : session.status === 'errored' ? <span {...stylex.props(styles.status)} role="img" aria-label={session.statusLabel || 'Task failed'}><span {...stylex.props(styles.failed)} /></span> : session.unread && session.id !== chat.sessionId ? <span {...stylex.props(styles.status)} role="img" aria-label="Unread"><span {...stylex.props(styles.indicator)} /></span> : undefined}</button>
-          <button type="button" {...stylex.props(styles.options)} aria-label={'Options for ' + (session.title || 'conversation')} aria-haspopup="menu" onClick={event => onMenu({ id: session.id, title: session.title, anchor: event.currentTarget, archived: session.archived, projectId: session.projectId, unread: session.unread, status: session.status })}><Ellipsis size={17} strokeWidth={ICON_STROKE} aria-hidden="true" /></button>
-        </div>;
-      }} />}
-      {!rows.length && <p role="status" {...stylex.props(styles.empty)}>{isExpanded && (isLoadingNative || !isCurrentQuery) ? 'Loading conversations…' : nativeError ? 'Could not load conversations.' : chat.isLoadingSessions ? 'Loading conversations…' : chat.authError ? 'Connect in Settings to see your conversations.' : chat.searchQuery || projectIds.length || statuses.length ? 'No matching conversations' : view === 'archived' ? 'No archived conversations.' : 'Your conversations will appear here.'}</p>}
+      {useSimpleList ? <div {...stylex.props(styles.recentScroller)}>
+        {rows.map(row => <Fragment key={rowKey(row)}>{renderRow(row)}</Fragment>)}
+      </div> : rows.length > 0 &&
+        <Virtuoso data={rows} initialItemCount={12} defaultItemHeight={layout === 'card' ? 76 : 50} increaseViewportBy={150}
+          style={{ height: '100%' }} computeItemKey={(_, row) => rowKey(row)} itemContent={(_, row) => renderRow(row)} />}
+      {!rows.length && <p role="status" {...stylex.props(styles.empty)}>{isLoadingRecent || isExpanded && (isLoadingNative || !isCurrentQuery) ? 'Loading conversations…' : nativeError ? 'Could not load conversations.' : chat.isLoadingSessions ? 'Loading conversations…' : chat.authError ? 'Connect in Settings to see your conversations.' : chat.searchQuery || projectIds.length || statuses.length ? 'No matching conversations' : view === 'archived' ? 'No archived conversations.' : 'Your conversations will appear here.'}</p>}
     </div>
-    {!chat.searchQuery.trim() && (isShowingAll || !showPinned || recentSessions.length > recentLimit || chat.hasMore) && <Button {...stylex.props(styles.showAll)} aria-expanded={isShowingAll} onClick={() => { setShowingAll(current => !current); setView('active'); setProjectIds([]); setStatuses([]); setFilterMenu(undefined); }}>{isShowingAll ? 'Show recent' : 'Show all'}<ChevronRight size={16} aria-hidden="true" /></Button>}
+    {!isLoadingRecent && !chat.searchQuery.trim() && (isShowingAll || !showPinned || recentSessions.length > recentLimit || chat.hasMore) && <Button {...stylex.props(styles.showAll)} aria-expanded={isShowingAll} onClick={() => { if (!isShowingAll) refreshProjects(); setShowingAll(!isShowingAll); setView('active'); setProjectIds([]); setStatuses([]); setFilterMenu(undefined); }}>{isShowingAll ? 'Show recent' : 'Show all'}<ChevronRight size={16} aria-hidden="true" /></Button>}
     <div {...stylex.props(styles.bottom)}><button {...stylex.props(styles.nav)} onClick={onBrowser}><BrowserIcon size={19} />Browser</button><button {...stylex.props(styles.nav)} onClick={onSettings}><Settings2 size={19} strokeWidth={ICON_STROKE} />Settings<span {...stylex.props(styles.connection, chat.isConnected && styles.connected)} role="img" aria-label={chat.isConnected ? 'Connected' : 'Disconnected'} /></button></div>
   </aside>;
 }
 
-const recentSessionListComponents = {};
+function rowKey(row: SidebarRow) {
+  if (row.kind === 'heading') return row.key;
+  return row.kind === 'more' ? 'load-more' : `session:${row.session.id}`;
+}
 
 function projectRows(sessions: SidebarSession[], projects: Project[], sort: SidebarQuery['sort'], prioritizePinned: boolean): SidebarRow[] {
   const projectDetails = new Map(projects.map(({ id, name }, index) => [id, { name, index }]));
@@ -377,6 +412,8 @@ function dateSeconds(value: unknown) {
   return Number.isFinite(milliseconds) ? milliseconds / 1000 : 0;
 }
 
+const spin = stylex.keyframes({ to: { transform: 'rotate(360deg)' } });
+
 const styles = stylex.create({
   sidebar: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, width: '100%', backgroundColor: tokens.surface, paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)', minWidth: 0 },
   top: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 68, padding: '8px 16px 8px 24px', flexShrink: 0 },
@@ -389,6 +426,7 @@ const styles = stylex.create({
   searchInput: { borderWidth: 0, backgroundColor: 'transparent', color: tokens.text, width: '100%', minWidth: 0, fontSize: '1rem', padding: '10px 0' },
   clear: { display: 'flex', alignItems: 'center', justifyContent: 'center', borderWidth: 0, color: tokens.muted, backgroundColor: 'transparent', minWidth: 32, minHeight: 44 },
   list: { flex: 1, overflow: 'hidden', minHeight: 0, padding: '0 14px 16px', overscrollBehavior: 'contain' },
+  recentScroller: { height: '100%', overflowY: 'auto', overscrollBehavior: 'contain' },
   controls: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4, padding: '0 14px 10px', flexShrink: 0 },
   segment: { display: 'flex', minWidth: 0, flex: 1, padding: 2, borderRadius: 12, backgroundColor: tokens.canvas },
   control: { minHeight: 36, flex: 1, minWidth: 0, padding: '0 8px', borderWidth: 0, borderRadius: 10, color: tokens.muted, backgroundColor: 'transparent', fontSize: '0.75rem' },
@@ -420,7 +458,7 @@ const styles = stylex.create({
   options: { display: 'flex', alignItems: 'center', justifyContent: 'center', width: 36, height: 44, flexShrink: 0, borderWidth: 0, backgroundColor: 'transparent', color: tokens.muted },
   pin: { color: tokens.primary, flexShrink: 0 },
   status: { display: 'flex', alignItems: 'center', justifyContent: 'center', width: 14, height: 14, flexShrink: 0 },
-  spinner: { width: '100%', height: '100%', borderRadius: '50%', borderWidth: 2, borderStyle: 'solid', borderColor: tokens.primary, borderTopColor: 'transparent' },
+  spinner: { width: '100%', height: '100%', borderRadius: '50%', borderWidth: 2, borderStyle: 'solid', borderColor: tokens.primary, borderTopColor: 'transparent', animationName: { default: spin, '@media (prefers-reduced-motion: reduce)': 'none' }, animationDuration: '800ms', animationTimingFunction: 'linear', animationIterationCount: 'infinite' },
   indicator: { width: 6, height: 6, borderRadius: '50%', backgroundColor: tokens.primary, flexShrink: 0 },
   attention: { width: 8, height: 8, borderRadius: '50%', borderWidth: 2, borderStyle: 'solid', borderColor: tokens.primary, flexShrink: 0 },
   failed: { width: 7, height: 7, borderRadius: '50%', backgroundColor: tokens.danger, flexShrink: 0 },

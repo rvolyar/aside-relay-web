@@ -4,13 +4,13 @@ import { createPortal } from 'react-dom';
 import type { VirtuosoHandle } from 'react-virtuoso';
 import * as stylex from '@stylexjs/stylex';
 import { Check, CircleAlert, Ellipsis, Menu, SquarePen, X } from 'lucide-react';
-import { AnimatePresence, MotionConfig, motion, usePresence, useReducedMotion } from 'motion/react';
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { useChat } from './chat';
 import { isRecord } from './responses';
 import { usePushNotifications } from './notifications';
 import type { ChatSession, Toast, RunOptions } from './types';
 import { tokens } from './tokens.stylex';
-import { Sidebar } from './Sidebar';
+import { Sidebar, useSidebarMetadata } from './Sidebar';
 import { Composer } from './Composer';
 import { Button } from './Button';
 import { Dialog, DialogActions, DialogDescription } from './Dialog';
@@ -35,6 +35,10 @@ const TOAST_ERROR_DURATION = 6_000;
 const TOAST_HIDDEN = { opacity: 0, y: -16, scale: .96 };
 const SWIPE_AXIS_THRESHOLD = 10;
 const DRAWER_SWIPE_DISTANCE = 48;
+const DRAWER_SLIDE_SECONDS = .22;
+const DRAWER_FADE_SECONDS = .12;
+const DRAWER_OFFSCREEN = 'translate3d(-100%, 0, 0)';
+const DRAWER_ONSCREEN = 'translate3d(0%, 0, 0)';
 const HORIZONTAL_GESTURE_RATIO = 1.25;
 const MOBILE_LAYOUT_QUERY = '(max-width: 820px)';
 const DRAFTS_STORAGE_KEY = 'asideRelayDrafts';
@@ -57,6 +61,7 @@ function loadDrafts(): Record<string, string> {
 
 export function App() {
   const chat = useChat();
+  const sidebarMetadata = useSidebarMetadata(chat);
   const shouldReduceMotion = useReducedMotion();
   const [isMobileLayout, setMobileLayout] = useState(() => matchMedia(MOBILE_LAYOUT_QUERY).matches);
   useEffect(() => {
@@ -362,7 +367,7 @@ export function App() {
   );
 
   return <MotionConfig reducedMotion="user"><div ref={viewportRef} {...stylex.props(styles.app)}><DialogBackdropReset />
-    {!isMobileLayout && <div {...stylex.props(styles.desktopSidebar)}><Sidebar chat={chat} drafts={drafts} onNew={newChat} onNewIncognito={newIncognitoChat} onOpen={openSession} onSettings={() => openPanel('settings')} onBrowser={() => openPanel('browser')} onMenu={setMenuSession} /></div>}
+    {!isMobileLayout && <div {...stylex.props(styles.desktopSidebar)}><Sidebar chat={chat} drafts={drafts} metadata={sidebarMetadata} onNew={newChat} onNewIncognito={newIncognitoChat} onOpen={openSession} onSettings={() => openPanel('settings')} onBrowser={() => openPanel('browser')} onMenu={setMenuSession} /></div>}
     <main aria-label="Chat" {...stylex.props(styles.main)}>
       <div className="sr-only" role="status" aria-atomic="true">{announcement}</div>
       <header id="header" {...stylex.props(styles.header)}>
@@ -379,7 +384,7 @@ export function App() {
       {chat.isReady && !chat.isOpening && !chat.authError && <SessionWorkspace chat={chat} notify={notify} onOpenSession={openSession} onOutputs={() => openPanel('files')} onStateChange={setWorkspaceState} />}
       <Composer runOptions={runOptions} chat={chat} onBrowser={() => openPanel('browser')} draft={draft} draftKey={draftKey} setDraft={setDraft} revision={revision} notify={notify} textSize={textSize} uiFont={appearance.uiFont} keyboardSize={keyboardSize} />
     </main>
-    <AnimatePresence>{isDrawer && <Drawer key="drawer" onClose={() => { setMenuSession(undefined); setDrawer(false); }}><Sidebar chat={chat} drafts={drafts} isDrawer onClose={() => { setMenuSession(undefined); setDrawer(false); }} onNew={newChat} onNewIncognito={newIncognitoChat} onOpen={openSession} onSettings={() => openPanel('settings')} onBrowser={() => openPanel('browser')} onMenu={setMenuSession} /></Drawer>}</AnimatePresence>
+    {isDrawer && <Drawer onClose={() => { setMenuSession(undefined); setDrawer(false); }}><Sidebar chat={chat} drafts={drafts} metadata={sidebarMetadata} isDrawer onClose={() => { setMenuSession(undefined); setDrawer(false); }} onNew={newChat} onNewIncognito={newIncognitoChat} onOpen={openSession} onSettings={() => openPanel('settings')} onBrowser={() => openPanel('browser')} onMenu={setMenuSession} /></Drawer>}
     <AnimatePresence mode="wait">
       {panel === 'settings' ? <Dialog key="settings" title="Settings" onClose={closePanel}>
         <Settings chat={chat} notifications={notifications} notify={notify} isDarkMode={theme === 'dark'} onThemeToggle={() => changeThemeMode(theme === 'light' ? 'dark' : 'light')} themeMode={themeMode} onThemeModeChange={changeThemeMode} appearance={appearance} onAppearanceChange={changeAppearance} textSize={textSize} onTextSizeChange={changeTextSize} onWorkspace={() => openPanel('workspace')} />
@@ -458,19 +463,28 @@ function ToastStack({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id: st
 
 function Drawer({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const returnFocusRef = useRef<HTMLElement | null>(null); const closeRequestedRef = useRef(false); const shouldReduceMotion = useReducedMotion(); const [isPresent, safeToRemove] = usePresence();
-  useLayoutEffect(() => { if (isPresent) closeRequestedRef.current = false; else ref.current?.close(); }, [isPresent]);
-  useEffect(() => { if (isPresent || !safeToRemove) return; const timer = window.setTimeout(safeToRemove, shouldReduceMotion ? 120 : 240); return () => window.clearTimeout(timer); }, [isPresent, safeToRemove, shouldReduceMotion]);
+  const shouldReduceMotion = useReducedMotion();
   useLayoutEffect(() => {
-    const dialog = ref.current; returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = ref.current;
+    const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (dialog && !dialog.open) { dialog.showModal(); focusDialogSurface(dialog); }
-    return () => { if (dialog?.open) dialog.close(); requestAnimationFrame(() => { if (!document.querySelector(OPEN_DIALOG_SELECTOR)) resolveDialogReturnFocus(returnFocusRef.current, 'Conversation menu')?.focus({ preventScroll: true }); }); };
+    return () => {
+      if (dialog?.open) dialog.close();
+      requestAnimationFrame(() => {
+        if (document.querySelector(OPEN_DIALOG_SELECTOR)) return;
+        const currentFocus = document.activeElement;
+        if (currentFocus === document.body || currentFocus === returnFocus) resolveDialogReturnFocus(returnFocus, 'Conversation menu')?.focus({ preventScroll: true });
+      });
+    };
   }, []);
-  function requestClose() { if (!isPresent || closeRequestedRef.current) return; closeRequestedRef.current = true; onClose(); }
-  return <motion.dialog ref={ref} tabIndex={-1} data-motion-overlay="" style={{ pointerEvents: isPresent ? 'auto' : 'none' }} aria-label="Conversation menu" {...stylex.props(styles.drawer)} onKeyDown={trapDialogFocus} onCancel={event => { event.preventDefault(); requestClose(); }}>
-    <motion.button type="button" tabIndex={-1} data-overlay-backdrop="" aria-label="Close conversation menu" {...stylex.props(styles.drawerBackdrop)} initial={{ opacity: 0 }} animate={{ opacity: isPresent ? 1 : 0 }} transition={{ duration: shouldReduceMotion ? .1 : .2 }} onClick={requestClose} />
-    <motion.div data-dialog-surface="" {...stylex.props(styles.drawerContent)} initial={shouldReduceMotion ? { opacity: 0 } : { x: -340 }} animate={isPresent ? shouldReduceMotion ? { opacity: 1 } : { x: 0 } : shouldReduceMotion ? { opacity: 0 } : { x: -340 }} transition={shouldReduceMotion ? { duration: .12 } : { duration: .22, ease: [0.22, 1, 0.36, 1] }}>{children}</motion.div>
-  </motion.dialog>;
+  return <dialog ref={ref} tabIndex={-1} data-motion-overlay="" aria-label="Conversation menu" {...stylex.props(styles.drawer)} onKeyDown={trapDialogFocus} onCancel={event => { event.preventDefault(); onClose(); }}>
+    <motion.button type="button" tabIndex={-1} data-overlay-backdrop="" aria-label="Close conversation menu" {...stylex.props(styles.drawerBackdrop)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: shouldReduceMotion ? .1 : .2 }} onClick={onClose} />
+    {/* A full transform can run on the compositor while the sidebar mounts. */}
+    <motion.div data-dialog-surface="" {...stylex.props(styles.drawerContent)}
+      initial={shouldReduceMotion ? { opacity: 0 } : { transform: DRAWER_OFFSCREEN }}
+      animate={shouldReduceMotion ? { opacity: 1 } : { transform: DRAWER_ONSCREEN }}
+      transition={{ type: 'tween', duration: shouldReduceMotion ? DRAWER_FADE_SECONDS : DRAWER_SLIDE_SECONDS, ease: [0.22, 1, 0.36, 1] }}>{children}</motion.div>
+  </dialog>;
 }
 
 const styles = stylex.create({

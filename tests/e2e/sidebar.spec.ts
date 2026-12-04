@@ -11,6 +11,63 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole('article', { name: 'Response' })).toBeVisible();
 });
 
+test('mobile drawer slides with a native transform and restores focus on close', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile-webkit', 'The desktop sidebar is always visible.');
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (keyframes, options) {
+      const drawer = this.closest('dialog[aria-label="Conversation menu"]');
+      if (drawer && this.hasAttribute('data-dialog-surface') && keyframes && 'transform' in keyframes) {
+        drawer.setAttribute('data-animated-transform', '');
+      }
+      return animate.call(this, keyframes, options);
+    };
+  });
+
+  const open = page.getByRole('button', { name: 'Open conversations' });
+  await open.tap();
+  const drawer = page.getByRole('dialog', { name: 'Conversation menu' });
+  const close = drawer.getByRole('button', { name: 'Close conversations' });
+  await expect(drawer).toHaveAttribute('data-animated-transform', '');
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(drawer).toHaveCount(0);
+  await expect(open).toBeFocused();
+});
+
+test('mobile drawer has project headings and the saved chat limit on reopen', async ({ page, mockAside }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile-webkit', 'The desktop sidebar is always visible.');
+  mockAside.preferences.sidebarRecentChatLimit = '3';
+  let releaseProjects = () => {};
+  const pending = new Promise<void>(resolve => { releaseProjects = resolve; });
+  await page.route('**/api/native/projects', async route => {
+    await pending;
+    await route.fallback();
+  });
+  const metadata = Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/api/native/projects')),
+    page.waitForResponse(response => response.url().endsWith('/api/native/workspace/preferences')),
+  ]);
+  await page.reload();
+  const sidebar = await openConversations(page);
+  try {
+    await expect(sidebar.getByRole('status')).toHaveText('Loading conversations…');
+    await expect(sidebar.locator('button[data-session-id]')).toHaveCount(0);
+  } finally { releaseProjects(); }
+  await metadata;
+  await expect(sidebar.getByRole('heading', { name: 'No project', exact: true })).toBeVisible();
+  const rows = sidebar.locator('button[data-session-id]');
+  await expect(rows).toHaveCount(4);
+  const initialRequests = mockAside.calls.filter(call => call.path === '/api/native/projects' || call.path === '/api/native/workspace/preferences').length;
+
+  await sidebar.getByRole('button', { name: 'Close conversations' }).tap();
+  await expect(sidebar).toHaveCount(0);
+  await openConversations(page);
+  await expect(sidebar.getByRole('heading', { name: 'No project', exact: true })).toBeVisible();
+  await expect(rows).toHaveCount(4);
+  expect(mockAside.calls.filter(call => call.path === '/api/native/projects' || call.path === '/api/native/workspace/preferences')).toHaveLength(initialRequests);
+});
+
 test('native-only conversation options load pin details from the real details contract', async ({ page, mockAside }) => {
   const title = 'Native-only conversation';
   const id = 'nativeonlysession01';
