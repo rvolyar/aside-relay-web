@@ -1207,6 +1207,8 @@ service sets `HOME`, and absolute Aside/interpreter paths avoid PATH differences
 | `ASIDE_USER_DIR` | `~/.aside/u/<account number>` | Aside account's sessions and uploads; `u0` uses `0` |
 | `ASIDE_DAEMON_URL` | `http://127.0.0.1:21420` | Local Aside daemon |
 | `ASIDE_RELAY_FOLLOWUPS_FILE` | `~/.aside-relay/followups.json` | Persistent queue state |
+| `ASIDE_RELAY_WHISPER_SOCKET` | Empty | Optional absolute Unix socket path for a local [whisper.cpp server](https://github.com/ggml-org/whisper.cpp/tree/master/examples/server). When the worker is ready, the composer shows a mic. Stop keeps the transcript in the draft. The send arrow transcribes and submits it. |
+| `ASIDE_RELAY_FFMPEG` | Auto-detected | Optional absolute path to the FFmpeg executable used to decode dictation audio |
 | `ASIDE_RELAY_WEB_PUSH_DIR` | `~/.aside-relay/web-push` | Push signing key and subscriptions |
 | `ASIDE_RELAY_UPLOAD_MAX` | `25165824` | Maximum image file size, bytes: 24 MiB |
 | `ASIDE_RELAY_MCP_KEEPALIVE` | `1500` | MCP keepalive interval, seconds |

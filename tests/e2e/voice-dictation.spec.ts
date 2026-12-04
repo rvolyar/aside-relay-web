@@ -1,0 +1,169 @@
+import type { Locator, Page, Route, TestInfo } from '@playwright/test';
+import { expect, SESSION_A, test } from './fixture';
+
+declare global {
+  interface Window {
+    dictationTest: { tracksStopped: number };
+  }
+}
+
+async function installMicrophone(page: Page) {
+  await page.addInitScript(() => {
+    window.dictationTest = { tracksStopped: 0 };
+    const track = new EventTarget();
+    const stop = () => { window.dictationTest.tracksStopped += 1; };
+    const stream = {
+      getTracks: () => [Object.assign(track, { stop })],
+      getAudioTracks: () => [track],
+    };
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: async () => stream },
+    });
+
+    class Recorder extends EventTarget {
+      state = 'inactive';
+      mimeType = 'audio/webm;codecs=opus';
+      ondataavailable: ((event: BlobEvent) => void) | null = null;
+      onstop: ((event: Event) => void) | null = null;
+      static isTypeSupported(type: string) { return type.startsWith('audio/webm'); }
+      start() { this.state = 'recording'; }
+      stop() {
+        this.state = 'inactive';
+        queueMicrotask(() => {
+          const data = Object.assign(new Event('dataavailable'), { data: new Blob(['fixture audio'], { type: this.mimeType }) });
+          const stopped = new Event('stop');
+          this.ondataavailable?.(data as BlobEvent);
+          this.dispatchEvent(data);
+          this.onstop?.(stopped);
+          this.dispatchEvent(stopped);
+        });
+      }
+    }
+    Object.defineProperty(window, 'MediaRecorder', { configurable: true, value: Recorder });
+  });
+}
+
+async function press(button: Locator, testInfo: TestInfo) {
+  if (testInfo.project.name === 'mobile-webkit') await button.tap();
+  else await button.click();
+}
+
+async function prepare(page: Page, transcribe: (route: Route) => Promise<void>) {
+  await installMicrophone(page);
+  await page.route('**/api/transcribe', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { available: true } });
+    return transcribe(route);
+  });
+  await page.goto(`/c/${SESSION_A}`);
+  await expect(page.getByRole('button', { name: 'Start dictation' })).toBeVisible();
+}
+
+function deliveries(messages: Record<string, unknown>[]) {
+  return messages.filter(message => message.op === 'run' || message.op === 'continue');
+}
+
+test('square stops the microphone and inserts the transcript into an editable draft', async ({ page, mockAside }, testInfo) => {
+  let recordings = 0;
+  await prepare(page, async route => {
+    recordings += 1;
+    expect(route.request().headers().authorization).toBe('Bearer e2e-token');
+    expect(route.request().headers()['content-type']).toContain('audio/webm');
+    // WebKit's intercepted request omits binary fetch bodies.
+    if (testInfo.project.name !== 'mobile-webkit') expect(route.request().postData()).toBe('fixture audio');
+    await route.fulfill({ json: { text: 'The transcript is ready.' } });
+  });
+  const draft = page.getByRole('textbox', { name: 'Message' });
+  await draft.fill('My existing draft.');
+  await press(page.getByRole('button', { name: 'Start dictation' }), testInfo);
+  await press(page.getByRole('button', { name: 'Stop recording' }), testInfo);
+  await expect(draft).toHaveValue(/^My existing draft\.\s+The transcript is ready\.$/);
+  await expect.poll(() => page.evaluate(() => window.dictationTest.tracksStopped)).toBe(1);
+  expect(recordings).toBe(1);
+  expect(deliveries(mockAside.socketMessages)).toHaveLength(0);
+});
+
+test('arrow waits for transcription, then sends exactly once', async ({ page, mockAside }, testInfo) => {
+  let finish = () => {};
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  let recordings = 0;
+  await prepare(page, async route => {
+    recordings += 1;
+    await pending;
+    await route.fulfill({ json: { text: 'A dictated message.' } });
+  });
+  try {
+    await press(page.getByRole('button', { name: 'Start dictation' }), testInfo);
+    await press(page.getByRole('button', { name: 'Transcribe and send' }), testInfo);
+    await expect.poll(() => recordings).toBe(1);
+    await expect.poll(() => page.evaluate(() => window.dictationTest.tracksStopped)).toBe(1);
+    expect(deliveries(mockAside.socketMessages)).toHaveLength(0);
+  } finally {
+    finish();
+  }
+  await expect(page.getByRole('article', { name: 'Your message' }).last()).toContainText('A dictated message.');
+  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue('');
+  expect(deliveries(mockAside.socketMessages)).toHaveLength(1);
+});
+
+test('an edit made while transcribing is kept for review', async ({ page, mockAside }, testInfo) => {
+  let finish = () => {};
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  await prepare(page, async route => {
+    await pending;
+    await route.fulfill({ json: { text: 'Keep these spoken words.' } });
+  });
+  const draft = page.getByRole('textbox', { name: 'Message' });
+  await draft.fill('Before recording.');
+  try {
+    await press(page.getByRole('button', { name: 'Start dictation' }), testInfo);
+    await press(page.getByRole('button', { name: 'Transcribe and send' }), testInfo);
+    await expect(page.getByText('Transcribing…')).toBeVisible();
+    await draft.fill('Updated while waiting.');
+  } finally {
+    finish();
+  }
+  await expect(draft).toHaveValue(/^Updated while waiting\.\s+Keep these spoken words\.$/);
+  expect(deliveries(mockAside.socketMessages)).toHaveLength(0);
+});
+
+test('arrow queues the transcript when Aside is already replying', async ({ page, mockAside }, testInfo) => {
+  mockAside.running.add(SESSION_A);
+  mockAside.sessions[0].status = 'running';
+  await prepare(page, route => route.fulfill({ json: { text: 'A spoken follow-up.' } }));
+  await press(page.getByRole('button', { name: 'Start dictation' }), testInfo);
+  await press(page.getByRole('button', { name: 'Transcribe and send' }), testInfo);
+  await expect(page.getByRole('article', { name: 'Queued message 1' })).toContainText('A spoken follow-up.');
+  expect(mockAside.calls.filter(call => call.method === 'POST' && call.path === `/api/sessions/${SESSION_A}/followups`)).toHaveLength(1);
+  expect(deliveries(mockAside.socketMessages)).toHaveLength(0);
+});
+
+test('cancel discards the recording and keeps the original draft', async ({ page, mockAside }, testInfo) => {
+  let recordings = 0;
+  await prepare(page, async route => { recordings += 1; await route.fulfill({ json: { text: '' } }); });
+  const draft = page.getByRole('textbox', { name: 'Message' });
+  await draft.fill('Keep this.');
+  await press(page.getByRole('button', { name: 'Start dictation' }), testInfo);
+  await press(page.getByRole('button', { name: 'Cancel dictation' }), testInfo);
+  await expect(draft).toHaveValue('Keep this.');
+  await expect.poll(() => page.evaluate(() => window.dictationTest.tracksStopped)).toBe(1);
+  expect(recordings).toBe(0);
+  expect(deliveries(mockAside.socketMessages)).toHaveLength(0);
+});
+
+test('silence and transcription errors never send the existing draft', async ({ page, mockAside }, testInfo) => {
+  let attempt = 0;
+  await prepare(page, route => ++attempt === 1
+    ? route.fulfill({ json: { text: '' } })
+    : route.fulfill({ status: 503, json: { detail: 'Whisper is unavailable.' } }));
+  const draft = page.getByRole('textbox', { name: 'Message' });
+  await draft.fill('Still waiting for my voice note.');
+  mockAside.allowConsoleError(/status of 503|load resource/);
+  for (const error of [/No speech detected/, /Could not transcribe|Whisper is unavailable/]) {
+    await press(page.getByRole('button', { name: 'Start dictation' }), testInfo);
+    await press(page.getByRole('button', { name: 'Transcribe and send' }), testInfo);
+    await expect(page.getByText(error)).toBeVisible();
+    await expect(draft).toHaveValue('Still waiting for my voice note.');
+  }
+  expect(deliveries(mockAside.socketMessages)).toHaveLength(0);
+});

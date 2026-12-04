@@ -36,6 +36,7 @@ import config
 import daemondb
 import fonts
 import followups
+import transcribe
 import uploads
 import runner
 import sessions
@@ -836,6 +837,23 @@ async def api_session_file(session_id: str, rel: str):
         raise HTTPException(404, "not found")
     return FileResponse(p, headers={"Cache-Control": "private", "X-Content-Type-Options": "nosniff",
                                    "Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'"})
+
+
+# ------------------------------------------------------------------ dictation
+@app.get("/api/transcribe", dependencies=[Auth])
+async def api_transcribe_status():
+    return JSONResponse({"available": await transcribe.available()}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/transcribe", dependencies=[Auth])
+async def api_transcribe(request: Request):
+    if request.headers.get("sec-fetch-site", "same-origin") != "same-origin":
+        raise HTTPException(403, "Dictation requests must come from Relay.")
+    try:
+        text = await transcribe.transcript(request.headers.get("content-type", ""), request.stream())
+    except transcribe.TranscriptionError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+    return JSONResponse({"text": text}, headers={"Cache-Control": "no-store"})
 
 
 # ------------------------------------------------------------------ 첨부

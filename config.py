@@ -96,6 +96,10 @@ SHOT_CACHE_TTL = float(_env("ASIDE_RELAY_SHOT_TTL", "60"))
 RUN_SESSION_DETECT_SEC = 25.0
 JSONL_POLL_SEC = 0.35
 
+# --- voice dictation (optional) ----------------------------------------
+WHISPER_SOCKET = _env("ASIDE_RELAY_WHISPER_SOCKET", "")
+FFMPEG = _env("ASIDE_RELAY_FFMPEG", "")
+
 # --- notifications (optional) -----------------------------------------
 WEB_PUSH_DIR = Path(_env(
     "ASIDE_RELAY_WEB_PUSH_DIR", str(HOME / ".aside-relay/web-push")

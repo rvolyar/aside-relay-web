@@ -171,6 +171,7 @@ export class MockAside {
     if (method === 'GET' && url.pathname === '/api/web-token') return json(route, { token: 'e2e-token' });
     if (method === 'POST' && url.pathname === '/api/auth') return json(route, { ok: true });
     if (method === 'GET' && url.pathname === '/api/health') return json(route, { asideApp: true });
+    if (method === 'GET' && url.pathname === '/api/transcribe') return json(route, { available: false });
     if (method === 'GET' && url.pathname === '/api/push/config') return json(route, { publicKey: 'A'.repeat(87) });
     if (url.pathname === '/api/push/presence') return json(route, { ok: true });
     if (method === 'GET' && url.pathname === '/api/sessions') {
