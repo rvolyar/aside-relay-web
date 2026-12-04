@@ -10,6 +10,12 @@ test('appearance responds immediately, persists fonts and colors and syncs the H
   if (await drawer.isVisible()) await drawer.click();
   await page.getByRole('button', { name: /Settings/ }).click();
   const settings = page.getByRole('dialog', { name: 'Settings' });
+  await expect(settings.getByLabel('UI font', { exact: true })).toHaveValue('system');
+  await expect(settings.getByLabel('Content font', { exact: true })).toHaveValue('system');
+  await expect(settings.getByLabel('Code font', { exact: true })).toHaveValue('d2coding');
+  await expect(settings.getByLabel('UI font', { exact: true }).locator('option:checked')).toHaveText('System (SF Pro on Apple)');
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).fontFamily)).toContain('system-ui');
+  await expect.poll(() => page.getByTitle('HTML visual').contentFrame().locator('h1').evaluate(element => getComputedStyle(element).fontFamily)).toContain('system-ui');
   await settings.getByLabel('Theme mode', { exact: true }).selectOption('dark');
   await settings.getByLabel('Dark theme', { exact: true }).selectOption('dracula-dark');
   await settings.getByRole('button', { name: 'Primary color #f0b429', exact: true }).click();
@@ -22,6 +28,8 @@ test('appearance responds immediately, persists fonts and colors and syncs the H
   await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).fontFamily)).toContain('Inter');
   await page.reload();
   await expect(settings.getByLabel('Dark theme', { exact: true })).toHaveValue('dracula-dark');
+  await expect(settings.getByLabel('UI font', { exact: true })).toHaveValue('inter');
+  await expect(settings.getByLabel('Content font', { exact: true })).toHaveValue('noto-serif-kr');
   await expect(settings.getByLabel('Code font', { exact: true })).toHaveValue('jetbrains-mono');
   await expect(settings.getByLabel('Primary color', { exact: true })).toHaveValue('#f0b429');
   await settings.getByRole('button', { name: 'Theme default', exact: true }).click();

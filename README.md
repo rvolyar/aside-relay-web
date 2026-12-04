@@ -79,7 +79,7 @@ Click any image to view it at full size.
   <tr>
     <td><a href="docs/screenshots/appearance-settings.jpg"><img src="docs/screenshots/appearance-settings.jpg" width="240" alt="Nord selected with Inter for UI and content and JetBrains Mono for code"></a></td>
     <td><a href="docs/screenshots/primary-color.jpg"><img src="docs/screenshots/primary-color.jpg" width="240" alt="A teal primary color selected with Theme default available to reset it"></a></td>
-    <td><a href="docs/screenshots/theme-light.jpg"><img src="docs/screenshots/theme-light.jpg" width="240" alt="The default light palette with Wanted Sans and D2Coding"></a></td>
+    <td><a href="docs/screenshots/theme-light.jpg"><img src="docs/screenshots/theme-light.jpg" width="240" alt="Relay's light palette with Wanted Sans and D2Coding selected"></a></td>
   </tr>
   <tr>
     <th>Nord · Inter</th>
@@ -281,11 +281,11 @@ you can mix UI, content and code fonts independently.
 
 | Font setting | Choices | Affects |
 | --- | --- | --- |
-| UI font | Wanted Sans, System, Inter, Geist, Noto Sans KR, IBM Plex Sans, Noto Serif KR | Headers, controls, menus and dialogs |
-| Content font | Wanted Sans, System, Inter, Geist, Noto Sans KR, IBM Plex Sans, Noto Serif KR | Conversation messages and HTML previews |
+| UI font | System (SF Pro on Apple), Wanted Sans, Inter, Geist, Noto Sans KR, IBM Plex Sans, Noto Serif KR | Headers, controls, menus and dialogs |
+| Content font | System (SF Pro on Apple), Wanted Sans, Inter, Geist, Noto Sans KR, IBM Plex Sans, Noto Serif KR | Conversation messages and HTML previews |
 | Code font | D2Coding, System Mono, JetBrains Mono, Fira Code, Geist Mono | Code blocks and visual source |
 
-Wanted Sans remains the UI and content default. D2Coding remains the code default.
+System is the UI and content default. It uses SF Pro on Apple devices and the device's system sans-serif elsewhere. D2Coding is the code default.
 System fonts use the device's installed fonts. The other webfonts are
 fetched through the bridge's same-origin allowlisted font proxy and cached locally;
 Korean fonts use WOFF2 unicode-range subsets rather than downloading a whole family.

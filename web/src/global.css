@@ -39,7 +39,7 @@
     --diff-add-bg: #e6ffec; --diff-add-gutter: #ccffd8; --diff-add-word: #abf2bc; --diff-add-fg: #1a7f37;
     --diff-del-bg: #ffebe9; --diff-del-gutter: #ffd7d5; --diff-del-word: #ffc1c0; --diff-del-fg: #cf222e;
     --diff-hunk-bg: color-mix(in srgb, #2f81f7 9%, var(--canvas)); --diff-empty-bg: color-mix(in srgb, var(--text) 3%, transparent);
-    --font-sans: "Wanted Sans Variable", "Wanted Sans", sans-serif;
+    --font-sans: system-ui, -apple-system, sans-serif;
     --font-content: var(--font-sans); --font-code: "D2Coding", monospace; --code-line-height: 1.4;
     color-scheme: light; background: var(--canvas); -webkit-text-size-adjust: 100%; font-size: var(--text-size, 100%);
   }

@@ -1,3 +1,5 @@
+import { SYSTEM_FONT_FAMILY } from './theme.ts';
+
 export const VISUAL_MESSAGE_PREFIX = 'aside.visual.';
 
 export function visualTheme() {
@@ -18,21 +20,20 @@ export function visualTheme() {
       '--chart-1': isDark ? '#9ec4ff' : '#205cc9', '--chart-2': success,
       '--chart-3': isDark ? '#e5c07b' : '#855b00', '--chart-4': isDark ? '#dda5df' : '#a626a4',
       '--chart-5': color('--danger'), '--success': success,
-      '--font-sans': color('--font-content') || '"Wanted Sans Variable", "Wanted Sans", sans-serif', '--radius': '12px',
+      '--font-sans': color('--font-content') || SYSTEM_FONT_FAMILY, '--radius': '12px',
     },
   };
 }
 
 function fontStylesheets(value?: string) {
-  const fallback = ['/api/font/css/wanted-sans'];
-  if (!value) return fallback;
+  if (!value) return [];
   try {
     const parsed: unknown = JSON.parse(value);
     return Array.isArray(parsed)
       ? parsed.filter((path): path is string => typeof path === 'string' && /^\/api\/font\/css\/[a-z-]+$/.test(path))
-      : fallback;
+      : [];
   } catch {
-    return fallback;
+    return [];
   }
 }
 

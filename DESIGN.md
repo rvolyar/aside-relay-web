@@ -27,7 +27,7 @@ aside-relay uses a restrained, monochrome conversation interface inspired by Cha
 | Composer / dialog radius | `28px` | `28px` |
 | User bubble radius | `24px` | `24px` |
 
-Wanted Sans is the default UI and content typeface. UI, content and code each have independent font selectors; webfonts load through the same-origin allowlisted proxy using cached WOFF2 subsets. System choices use device fonts. Code defaults to bundled D2Coding with a compact 1.4 line height. Body text uses 16px / 1.6; user messages use 16px / 1.55; header text uses 19px, weight 650. Inputs start at 16px and scale with the text-size setting to avoid iOS focus zoom.
+The device's system sans-serif is the default for UI and content, using SF Pro on Apple devices. UI, content and code each have independent font selectors. Optional webfonts load through the same-origin allowlisted proxy using cached WOFF2 subsets. Code defaults to bundled D2Coding with a compact 1.4 line height. Body text uses 16px / 1.6. User messages use 16px / 1.55. Header text uses 19px at weight 650. Inputs start at 16px and scale with the text-size setting to avoid iOS focus zoom.
 
 `global.css` owns the default light/dark colors, reset, and Markdown descendant rules. `theme-presets.ts` contains the 44 variants of 29 Codex theme families; `theme.ts` applies preset colors, custom accents and independent font choices through CSS variables. `web/src/tokens.stylex.ts` exposes these colors and typography to component styles. StyleX extracts component styles at build time.
 

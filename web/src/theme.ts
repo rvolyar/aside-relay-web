@@ -34,9 +34,10 @@ export type ThemeMode = Theme | 'system';
 export const APPEARANCE_STORAGE_KEY = 'asideRelayAppearance';
 export const DEFAULT_ACCENT = '#a34dff';
 export const ACCENT_COLORS = [DEFAULT_ACCENT, '#3a83f7', '#00a240', '#f0b429', '#f97316', '#ef476f', '#00a6a6', '#888888'];
+export const SYSTEM_FONT_FAMILY = 'system-ui, -apple-system, sans-serif';
 export const UI_FONTS = [
+  { id: 'system', name: 'System (SF Pro on Apple)', family: SYSTEM_FONT_FAMILY },
   { id: 'wanted-sans', name: 'Wanted Sans', family: '"Wanted Sans Variable", "Wanted Sans", sans-serif' },
-  { id: 'system', name: 'System', family: 'system-ui, -apple-system, sans-serif' },
   { id: 'inter', name: 'Inter', family: '"Inter", sans-serif' },
   { id: 'geist', name: 'Geist', family: '"Geist", sans-serif' },
   { id: 'noto-sans-kr', name: 'Noto Sans KR', family: '"Noto Sans KR", sans-serif' },
@@ -54,7 +55,7 @@ export type Appearance = {
   lightPreset: string; darkPreset: string; accent: string;
   uiFont: string; contentFont: string; codeFont: string;
 };
-const DEFAULT_APPEARANCE: Appearance = { lightPreset: 'relay', darkPreset: 'relay', accent: '', uiFont: 'wanted-sans', contentFont: 'wanted-sans', codeFont: 'd2coding' };
+const DEFAULT_APPEARANCE: Appearance = { lightPreset: 'relay', darkPreset: 'relay', accent: '', uiFont: 'system', contentFont: 'system', codeFont: 'd2coding' };
 
 export function loadThemeMode(): ThemeMode {
   try {
