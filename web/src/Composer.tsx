@@ -369,11 +369,11 @@ async function resizeImage(file: File) {
 }
 
 const styles = stylex.create({
-  footer: { flexShrink: 0, width: '100%', backgroundColor: tokens.canvas, padding: '6px max(32px, env(safe-area-inset-right)) var(--composer-bottom-padding, max(18px, env(safe-area-inset-bottom))) max(32px, env(safe-area-inset-left))' },
+  footer: { flexShrink: 0, width: '100%', padding: '6px max(32px, env(safe-area-inset-right)) var(--composer-bottom-padding, max(18px, env(safe-area-inset-bottom))) max(32px, env(safe-area-inset-left))' },
   narrowFooter: { '@media (max-width: 375px)': { paddingLeft: 20, paddingRight: 20 } },
   expandedFooter: { paddingLeft: 'max(16px, env(safe-area-inset-left))', paddingRight: 'max(16px, env(safe-area-inset-right))' },
   keyboardFooter: { paddingTop: 3, paddingLeft: 'max(12px, env(safe-area-inset-left))', paddingRight: 'max(12px, env(safe-area-inset-right))' },
-  tools: { display: 'var(--composer-tools-display, none)', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 10, minWidth: 0 },
+  tools: { display: 'var(--composer-tools-display, none)', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 10, minWidth: 0, pointerEvents: 'auto' },
   newChatTools: { display: 'flex' },
   keyboardTools: { display: 'flex', gap: 6, marginBottom: 5 },
   activitySlot: { display: { default: 'flex', ':empty': 'none' }, flexShrink: 0 },

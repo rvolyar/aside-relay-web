@@ -199,7 +199,7 @@ export function BrowserLive({ sessionId, request, onOpen, isVisible, isBrowserOp
 }
 
 const styles = stylex.create({
-  compact: { display: 'var(--chat-browser-display, flex)', flexShrink: 0, alignItems: 'center', minWidth: 0, width: 'min(calc(100% - max(16px, env(safe-area-inset-right)) - max(16px, env(safe-area-inset-left))), 440px)', margin: '4px auto', padding: '0 2px', borderWidth: 1, borderStyle: 'solid', borderColor: tokens.border, borderRadius: 14, backgroundColor: tokens.surface },
+  compact: { display: 'var(--chat-browser-display, flex)', flexShrink: 0, alignItems: 'center', minWidth: 0, width: 'min(calc(100% - max(16px, env(safe-area-inset-right)) - max(16px, env(safe-area-inset-left))), 440px)', margin: '4px auto', padding: '0 2px', borderWidth: 1, borderStyle: 'solid', borderColor: tokens.border, borderRadius: 14, backgroundColor: tokens.surface, pointerEvents: 'auto' },
   compactOpen: { display: 'flex', flex: 1, alignItems: 'center', gap: 9, minWidth: 0, minHeight: 44, padding: '4px 2px 4px 10px', color: tokens.text, backgroundColor: 'transparent', borderWidth: 0, borderRadius: 12, textAlign: 'left' },
   compactLabel: { display: 'grid', gap: 1, minWidth: 0, flex: 1, lineHeight: 1.2 },
   compactCaption: { color: tokens.muted, fontSize: '.6875rem' },

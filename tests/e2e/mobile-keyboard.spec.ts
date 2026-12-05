@@ -67,6 +67,62 @@ async function openChat(page: Page) {
   await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible();
 }
 
+test('the phone transcript scrolls behind the transparent controls and ends above them', async ({ page, mockAside }, testInfo) => {
+  const screen = requiredViewport(page);
+  mockAside.workspace = {
+    status: 'idle',
+    children: Array.from({ length: 8 }, (_, index) => ({ id: `dockagent000${index}`, title: `Agent ${index + 1}`, status: 'idle' })),
+  };
+  const messages = mockAside.messages.get(SESSION_A)!;
+  for (let seq = 2; seq < 30; seq++) {
+    messages.push({ seq, role: 'assistant', ts: 1780000000000 + seq,
+      blocks: [{ type: 'text', text: `Transcript line ${seq}\n\n${'The message stays visible as the conversation scrolls behind the controls. '.repeat(6)}` }] });
+  }
+  const latest = 'The latest reply stays clear of the controls.';
+  messages.push({ seq: 30, role: 'assistant', ts: 1780000000030, blocks: [{ type: 'text', text: latest }] });
+  await openChat(page);
+
+  const scroller = page.locator('#chatScroll');
+  const dock = page.locator('#chat-dock');
+  const agent = page.getByRole('button', { name: /^Open agents/ });
+  const draft = page.getByRole('textbox', { name: 'Message' });
+  const scrollBottom = async () => { const box = (await scroller.boundingBox())!; return box.y + box.height; };
+  await expect(agent).toHaveText(/8 agents/);
+  await expect.poll(scrollBottom).toBeCloseTo(screen.height, 0);
+  await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(3);
+  const latestBox = (await scroller.getByText(latest).boundingBox())!;
+  const dockBounds = (await dock.boundingBox())!;
+  expect(latestBox.y + latestBox.height).toBeLessThanOrEqual(dockBounds.y);
+  await expect(page.locator('#composer')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+
+  await scroller.evaluate(el => {
+    el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -200 }));
+    el.scrollTop -= 240;
+  });
+  const arrow = page.getByRole('button', { name: 'Scroll to latest message' });
+  await expect(arrow).toBeVisible();
+  await expect.poll(async () => { const box = (await arrow.boundingBox())!; return box.y + box.height; }).toBeLessThanOrEqual(dockBounds.y);
+  await expect.poll(() => agent.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return !!document.elementFromPoint(28, box.y + box.height / 2)?.closest('#chatScroll article');
+  })).toBe(true);
+  await testInfo.attach('conversation behind the transparent dock', { body: await page.screenshot(), contentType: 'image/png' });
+
+  await agent.tap();
+  const details = page.getByRole('dialog', { name: 'Agents' });
+  await expect(details).toContainText('Agent 1');
+  await details.getByRole('button', { name: 'Close' }).tap();
+  await expect(details).toBeHidden();
+  await arrow.tap();
+  await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(3);
+  await draft.tap();
+  const keyboard = { width: screen.width, height: screen.height - 290, offsetTop: 0, innerHeight: screen.height, layoutHeight: screen.height };
+  await setViewport(page, keyboard);
+  await expectKeyboardLayout(page, 0, keyboard.height);
+  await expect.poll(scrollBottom).toBeLessThan(keyboard.height);
+  await expect(draft).toBeFocused();
+});
+
 test('opening and revisiting a conversation shows its latest reply without focusing its draft', async ({ page, mockAside }) => {
   for (const [id, title] of [[SESSION_A, 'Alpha'], [SESSION_B, 'Bravo']]) {
     const messages = mockAside.messages.get(id)!;

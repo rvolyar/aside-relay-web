@@ -130,11 +130,35 @@ export function App() {
   const listRef = useRef<VirtuosoHandle>(null);
   const [canJump, setCanJump] = useState(false);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLDivElement>(null);
+  const hasTranscript = chat.messages.length > 0 || chat.pendingPrompt !== undefined || chat.isRunning || !!chat.liveAssistant?.text;
+  const hasFloatingDock = isMobileLayout && keyboardSize === 'closed' && hasTranscript && !chat.authError;
   const effectiveFilesSessionId = filesSessionId ?? chat.sessionId;
   const sessionTitle = chat.sessions.find(session => session.id === chat.sessionId)?.title || (chat.sessionId ? 'Conversation' : 'New chat');
   const toasts = [...chat.toasts, ...localToasts].sort((first, second) => first.createdAt - second.createdAt);
 
   function changeAtBottom(isAtBottom: boolean) { setCanJump(!isAtBottom); }
+
+  useLayoutEffect(() => {
+    const transcript = transcriptRef.current;
+    const dock = dockRef.current;
+    if (!hasFloatingDock || !transcript || !dock) return;
+    let height = -1;
+    const measureDock = () => {
+      const nextHeight = Math.ceil(dock.getBoundingClientRect().height);
+      if (nextHeight === height) return;
+      height = nextHeight;
+      transcript.style.setProperty('--chat-dock-height', height + 'px');
+    };
+    measureDock();
+    const observer = new ResizeObserver(measureDock);
+    observer.observe(dock);
+    return () => {
+      observer.disconnect();
+      transcript.style.removeProperty('--chat-dock-height');
+    };
+  }, [hasFloatingDock]);
 
   const notify = useCallback((message: string, kind: 'success' | 'error' = 'success') => {
     const id = `local:${++localToastIdRef.current}`; setLocalToasts(current => [...current, { id, createdAt: Date.now(), message, tone: kind }]);
@@ -389,14 +413,16 @@ export function App() {
       </header>
       {chat.authError && <div role="alert" {...stylex.props(styles.notice)}><span>Connect to load your conversations.</span><button {...stylex.props(styles.noticeAction)} onClick={() => openPanel('settings')}>Settings</button></div>}
       {isReconnecting && suspensionTitle && <div role="status" className="sr-only">Reconnecting…</div>}
-      <div {...stylex.props(styles.scrollRegion)}>
-        {(chat.isOpening && !chat.isShowingCachedHistory) || !chat.isReady ? <ConversationLoading /> : chat.messages.length || chat.pendingPrompt !== undefined || chat.isRunning || chat.liveAssistant?.text ? <Suspense fallback={<ConversationLoading />}><Messages key={chat.sessionId} chat={chat} stabilizeScroll={isMobileLayout} showJump={canJump && keyboardSize !== 'compact'} listRef={listRef} onAtBottomChange={changeAtBottom} notify={notify} onZoom={setZoom} onOpenSession={openSession} onComposeContext={composeContext} onAskSidechat={chat.isShowingCachedHistory ? undefined : askSidechat} agentIds={workspaceState?.sessionId === chat.sessionId ? workspaceState?.agents.map(agent => agent.id) : undefined} /></Suspense> : <div {...stylex.props(styles.empty)}><h1 {...stylex.props(styles.emptyTitle)}>What’s on your mind?</h1></div>}
+      <div ref={transcriptRef} {...stylex.props(styles.scrollRegion, hasFloatingDock && styles.scrollBehindDock)}>
+        {(chat.isOpening && !chat.isShowingCachedHistory) || !chat.isReady ? <ConversationLoading /> : hasTranscript ? <Suspense fallback={<ConversationLoading />}><Messages key={chat.sessionId} chat={chat} stabilizeScroll={isMobileLayout} showJump={canJump && keyboardSize !== 'compact'} listRef={listRef} onAtBottomChange={changeAtBottom} notify={notify} onZoom={setZoom} onOpenSession={openSession} onComposeContext={composeContext} onAskSidechat={chat.isShowingCachedHistory ? undefined : askSidechat} agentIds={workspaceState?.sessionId === chat.sessionId ? workspaceState?.agents.map(agent => agent.id) : undefined} /></Suspense> : <div {...stylex.props(styles.empty)}><h1 {...stylex.props(styles.emptyTitle)}>What’s on your mind?</h1></div>}
         {!isMobileLayout && browserPreview}
       </div>
-      {isMobileLayout && browserPreview}
-      {chat.isReady && !chat.isOpening && !chat.isShowingCachedHistory && !chat.authError && <SessionWorkspace chat={chat} notify={notify} onOpenSession={openSession} onOutputs={() => openPanel('files')} onStateChange={setWorkspaceState} compactToolbarTarget={keyboardSize === 'closed' ? null : composerActivitySlot} largeText={textSize >= 175} />}
-      <Composer runOptions={runOptions} chat={chat} onBrowser={() => openPanel('browser')} draft={draft} draftKey={draftKey} setDraft={setDraft} revision={revision} notify={notify} textSize={textSize} uiFont={appearance.uiFont} keyboardSize={keyboardSize} activitySlotRef={setComposerActivitySlot}
-        useNativeFilePicker={useNativeFilePicker} isAddingContext={isAddingContext && !chat.authError} onOpenContext={openContextPicker} onCloseContext={() => setAddingContext(false)} />
+      <div id="chat-dock" ref={dockRef} {...stylex.props(styles.dock, hasFloatingDock && styles.floatingDock)}>
+        {isMobileLayout && browserPreview}
+        {chat.isReady && !chat.isOpening && !chat.isShowingCachedHistory && !chat.authError && <SessionWorkspace chat={chat} notify={notify} onOpenSession={openSession} onOutputs={() => openPanel('files')} onStateChange={setWorkspaceState} compactToolbarTarget={keyboardSize === 'closed' ? null : composerActivitySlot} largeText={textSize >= 175} />}
+        <Composer runOptions={runOptions} chat={chat} onBrowser={() => openPanel('browser')} draft={draft} draftKey={draftKey} setDraft={setDraft} revision={revision} notify={notify} textSize={textSize} uiFont={appearance.uiFont} keyboardSize={keyboardSize} activitySlotRef={setComposerActivitySlot}
+          useNativeFilePicker={useNativeFilePicker} isAddingContext={isAddingContext && !chat.authError} onOpenContext={openContextPicker} onCloseContext={() => setAddingContext(false)} />
+      </div>
     </main>
     {isDrawer && <Drawer onClose={() => { setMenuSession(undefined); setDrawer(false); }}><Sidebar chat={chat} drafts={drafts} metadata={sidebarMetadata} isDrawer onClose={() => { setMenuSession(undefined); setDrawer(false); }} onNew={newChat} onNewIncognito={newIncognitoChat} onOpen={openSession} onSettings={() => openPanel('settings')} onBrowser={() => openPanel('browser')} onAddContext={useNativeFilePicker && chat.isReady && !chat.authError ? openContextPicker : undefined} onMenu={setMenuSession} /></Drawer>}
     <AnimatePresence mode="wait">
@@ -539,6 +565,9 @@ const styles = stylex.create({
   title: { fontSize: '.9375rem', lineHeight: 1.25, fontWeight: 650, letterSpacing: '-.2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
   subtitle: { color: tokens.muted, fontSize: '.75rem', lineHeight: 1.25, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
   scrollRegion: { position: 'relative', flex: 1, minHeight: 0, minWidth: 0 },
+  scrollBehindDock: { marginBottom: 'calc(0px - var(--chat-dock-height, 0px))' },
+  dock: { display: 'flex', flexDirection: 'column', flexShrink: 0 },
+  floatingDock: { position: 'relative', zIndex: 2, pointerEvents: 'none' },
   empty: { display: 'flex', height: '100%', flex: 1, alignItems: 'center', justifyContent: 'center', textAlign: 'center' },
   emptyTitle: { fontSize: '1.6875rem', lineHeight: 1.3, letterSpacing: '-.7px', fontWeight: 600, margin: 0, '@media (max-width: 375px)': { fontSize: '1.5rem' } },
   conversationLoading: { display: 'flex', height: '100%', alignItems: 'flex-end', padding: '20px max(20px, env(safe-area-inset-right)) 20px max(20px, env(safe-area-inset-left))', minWidth: 0 },

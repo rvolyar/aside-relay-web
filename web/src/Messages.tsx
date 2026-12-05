@@ -97,6 +97,9 @@ const messageListComponents = {
   Header: function ChatHistoryHeader({ context }: { context: HistoryControls }) {
     return <div {...stylex.props(styles.conversationStart)}><OlderMessages controls={context} /></div>;
   },
+  Footer: function ChatDockSpace() {
+    return <div aria-hidden="true" {...stylex.props(styles.dockSpace)} />;
+  },
   Scroller: forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement> & { context?: MessageListContext }>(function ChatScroller({ style, context, children, ...props }, ref) {
     return <div {...props} ref={ref} id="chatScroll" role="region" aria-label="Conversation" tabIndex={0} style={style} {...stylex.props(styles.scroller)}>
       <div {...stylex.props(styles.jumpAnchor)}>
@@ -628,7 +631,8 @@ const styles = stylex.create({
   turnButton: { textAlign: 'left', padding: '10px 12px', borderWidth: 0, borderRadius: 12, backgroundColor: tokens.surface, color: tokens.text, fontSize: '.875rem', lineHeight: 1.45, overflowWrap: 'anywhere', cursor: 'pointer' },
   messages: { height: '100%', width: '100%', minWidth: 0 },
   // Keep swipes that start on the floating button in the native scroll container.
-  jumpAnchor: { position: 'sticky', top: '100%', height: 0, zIndex: 1, pointerEvents: 'none' },
+  jumpAnchor: { position: 'sticky', top: 'calc(100% - var(--chat-dock-height, 0px))', height: 0, zIndex: 1, pointerEvents: 'none' },
+  dockSpace: { height: 'var(--chat-dock-height, 0px)', pointerEvents: 'none' },
   jump: { position: 'absolute', pointerEvents: 'auto', left: '50%', marginLeft: -20, bottom: 10, width: 40, height: 40, borderRadius: '50%', borderWidth: 1, borderStyle: 'solid', borderColor: tokens.border, backgroundColor: tokens.canvas, color: tokens.text, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 2px 6px rgb(0 0 0 / .06)' },
   scroller: { overflowX: 'hidden', overflowAnchor: 'none', overscrollBehaviorY: 'contain', scrollbarWidth: 'thin' },
   row: { display: 'flex', flexDirection: 'column', width: '100%', minWidth: 0, maxWidth: 736, margin: '0 auto', padding: '0 max(20px, env(safe-area-inset-right)) 14px max(20px, env(safe-area-inset-left))', alignItems: 'stretch' },
