@@ -149,6 +149,37 @@ class ApiTests(support.IsolatedBackendTest):
         self.assertTrue(start.await_args.kwargs['incognito'])
         self.assertEqual(start.await_args.kwargs['project_id'], 'project-1')
 
+    async def test_native_sidechat_history_pages_without_renumbering_live_turns(self):
+        transcript = {
+            "old": [{"role": "user", "content": "Earlier question"}, {"role": "assistant", "content": "Earlier answer"}],
+            "new": [{"role": "user", "content": "New question"}, {"role": "assistant", "content": "New answer"}],
+        }
+
+        def native(procedure, request):
+            if procedure == "sessions.get":
+                return {"id": support.SESSION_ID, "trigger": {"type": "sidechat"}, "status": "idle"}
+            if procedure == "sessions.turns.list":
+                if request.get("cursor", 8) <= 7:
+                    return {"transcriptRevision": 1, "turns": [{"id": "old", "ordinal": 3}]}
+                return {"transcriptRevision": 1, "turns": [{"id": "new", "ordinal": 7}], "nextCursor": 7}
+            if procedure == "sessions.turns.messages":
+                return {"messages": transcript[request["turnId"]]}
+            self.fail(f"Unexpected native procedure {procedure}")
+
+        self.native_call.side_effect = native
+        path = f"/api/sessions/{support.SESSION_ID}/messages"
+        with patch("server.sessions.session_dir", return_value=self.root):
+            async with support.api_client() as client:
+                page = (await client.get(path, params={"tail": 2})).json()
+                before = page["messages"][0]["seq"]
+                older = (await client.get(path, params={"tail": 2, "before": before})).json()
+                all_messages = (await client.get(path, params={"tail": 5})).json()
+
+        self.assertTrue(page["hasOlder"])
+        self.assertFalse(older["hasOlder"])
+        self.assertEqual([m["blocks"][0]["text"] for m in older["messages"]], ["Earlier question", "Earlier answer"])
+        self.assertEqual(all_messages["messages"], older["messages"] + page["messages"])
+
     async def test_invalid_run_input_never_launches_an_agent(self):
         start = AsyncMock()
         with patch("server.runner.start_run", new=start):

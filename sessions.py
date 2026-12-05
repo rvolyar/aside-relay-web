@@ -307,6 +307,78 @@ def read_messages(session_id: str, *, tail: int | None = None, before: int | Non
     return msgs, offset
 
 
+_NATIVE_MESSAGES_PER_TURN = 100_000
+
+
+async def read_chat_messages(session_id: str, *, tail: int | None, before: int | None = None) -> tuple[list[dict], int]:
+    """Read daemon-created side chats before their transcript is available on disk."""
+    local, offset = await asyncio.to_thread(read_messages, session_id, tail=tail, before=before)
+    if local or offset or before == 0 or not re.fullmatch(r"[A-Za-z0-9]{12,32}", session_id):
+        return local, offset
+    directory = session_dir(session_id)
+    if not directory or (directory / "messages.jsonl").exists():
+        return local, offset
+
+    scope = {"accountId": ACCOUNT_ID, "sessionId": session_id}
+    try:
+        async with asyncio.timeout(12):
+            session = await daemon.call("sessions.get", scope)
+            trigger = session.get("trigger") if isinstance(session, dict) else None
+            if (not isinstance(session, dict) or session.get("id") != session_id
+                    or not isinstance(trigger, dict) or trigger.get("type") != "sidechat"):
+                return local, offset
+            return await _sidechat_messages(scope, tail if tail is not None else 5001, before), 0
+    except (httpx.HTTPError, OSError, KeyError, TypeError, ValueError):
+        return local, offset
+
+
+async def _sidechat_messages(scope: dict, tail: int, before: int | None) -> list[dict]:
+    # Native turn ordinals are stable. Reserve independent sequence ranges so loading
+    # a different page or sending another turn never renumbers an existing message.
+    stride = _NATIVE_MESSAGES_PER_TURN
+    cursor = (before - 1) // stride + 1 if before else None
+    messages = []
+    revision = None
+    for _ in range(20):
+        params = {**scope, "limit": 25}
+        if cursor is not None:
+            params["cursor"] = cursor
+        page = await daemon.call("sessions.turns.list", params)
+        if revision is None:
+            revision = page["transcriptRevision"]
+        if page["transcriptRevision"] != revision:
+            break
+        for turn in reversed(page["turns"]):
+            start = turn["ordinal"] * stride
+            if start < 0 or (before is not None and start >= before):
+                continue
+            found = []
+            position = 0
+            for _ in range(20):
+                turn_page = await daemon.call("sessions.turns.messages", {
+                    **scope, "turnId": turn["id"], "revision": revision, "cursor": position, "limit": 250,
+                })
+                for index, row in enumerate(turn_page["messages"], start=position):
+                    seq = start + index
+                    if before is not None and seq >= before:
+                        break
+                    if isinstance(row, dict) and (message := normalize(row, seq)) is not None:
+                        found.append(message)
+                following = turn_page.get("nextCursor")
+                if (type(following) is not int or following <= position or following >= stride
+                        or (before is not None and start + following >= before)):
+                    break
+                position = following
+            messages.extend(reversed(found))
+            if len(messages) >= tail:
+                return list(reversed(messages[:tail]))
+        following = page.get("nextCursor")
+        if type(following) is not int or (cursor is not None and following >= cursor) or not page["turns"]:
+            break
+        cursor = following
+    return list(reversed(messages[:tail]))
+
+
 async def tail_messages(session_id: str, start_offset: int = 0,
                         start_seq: int = 0) -> AsyncIterator[dict]:
     """Follow the current transcript format without mutating Aside storage."""

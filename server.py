@@ -582,7 +582,7 @@ async def api_delete_session(session_id: str):
 @app.get("/api/sessions/{session_id}/messages", dependencies=[Auth])
 async def api_messages(session_id: str, tail: int = Query(400, ge=1, le=5000),
                        before: int | None = Query(None, ge=0)):
-    msgs, offset = await asyncio.to_thread(sessions.read_messages, session_id, tail=tail + 1, before=before)
+    msgs, offset = await sessions.read_chat_messages(session_id, tail=tail + 1, before=before)
     return {
         "sessionId": session_id,
         "messages": msgs[-tail:],
@@ -1220,7 +1220,7 @@ async def _start_followup(session_id: str, item: dict, *, allow_paused: bool = F
     if not prompt:
         return False
     next_seq, expected_text = await _ensure_acceptance_marker(session_id, item, prompt)
-    if _has_user_message(session_id, next_seq, expected_text):
+    if await _has_user_message(session_id, next_seq, expected_text):
         return True
     async with followup_queue.launch(session_id, allow_paused=allow_paused):
         await asyncio.to_thread(daemondb.ensure_alive, session_id)
@@ -1244,7 +1244,7 @@ async def _ensure_acceptance_marker(session_id: str, item: dict,
     next_seq = item.get("acceptanceSeq")
     if isinstance(next_seq, int):
         return next_seq, expected_text
-    messages, _offset = sessions.read_messages(session_id)
+    messages, _offset = await sessions.read_chat_messages(session_id, tail=1)
     next_seq = messages[-1]["seq"] + 1 if messages else 0
     item_id = item.get("id")
     if isinstance(item_id, str):
@@ -1254,8 +1254,8 @@ async def _ensure_acceptance_marker(session_id: str, item: dict,
     return next_seq, expected_text
 
 
-def _has_user_message(session_id: str, next_seq: int, expected_text: str) -> bool:
-    messages, _offset = sessions.read_messages(session_id)
+async def _has_user_message(session_id: str, next_seq: int, expected_text: str) -> bool:
+    messages, _offset = await sessions.read_chat_messages(session_id, tail=None)
     return any(
         message.get("role") == "user" and message.get("seq", -1) >= next_seq
         and "".join(block.get("text", "") for block in message.get("blocks", [])
@@ -1268,7 +1268,7 @@ async def _wait_for_user_message(session_id: str, next_seq: int, expected_text: 
                                  run: "runner.Run") -> bool:
     while True:
         try:
-            if _has_user_message(session_id, next_seq, expected_text):
+            if await _has_user_message(session_id, next_seq, expected_text):
                 return True
         except OSError:
             pass
@@ -1277,7 +1277,7 @@ async def _wait_for_user_message(session_id: str, next_seq: int, expected_text: 
         await asyncio.sleep(0.1)
     await asyncio.sleep(config.JSONL_POLL_SEC * 3)
     try:
-        if _has_user_message(session_id, next_seq, expected_text):
+        if await _has_user_message(session_id, next_seq, expected_text):
             return True
     except OSError:
         pass

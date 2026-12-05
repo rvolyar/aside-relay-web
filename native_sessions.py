@@ -330,9 +330,10 @@ async def _message_command(session_id: str, command: str, payload: dict):
     })
     message_id = payload.get("messageId")
     row = next((item for item in rows if item.get("id") == message_id), None) if isinstance(message_id, str) else None
-    if row is None and isinstance(payload.get("seq"), int):
-        messages, _ = await asyncio.to_thread(sessions.read_messages, session_id)
-        message = next((item for item in messages if item.get("seq") == payload["seq"]), None)
+    seq = payload.get("seq")
+    if row is None and type(seq) is int and seq >= 0:
+        messages, _ = await sessions.read_chat_messages(session_id, tail=1, before=seq + 1)
+        message = next((item for item in messages if item.get("seq") == seq), None)
         if message:
             role = "user" if message.get("role") == "user" else "assistant"
             row = next((item for item in rows if item.get("role") == role

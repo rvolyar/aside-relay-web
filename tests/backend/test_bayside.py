@@ -61,3 +61,23 @@ class BaysideTests(unittest.TestCase):
         self.assertEqual(rows[0][1]["content"][0]["data"], "")
         rows, _ = bayside.read_messages(self.path, "demo", from_seq=7, resolve_media=False)
         self.assertEqual(rows[0][1]["content"][0]["data"], "")
+
+    def test_fork_copies_its_snapshot_before_paginating_live_branch_events(self):
+        prefix = [{"role": "user", "content": "Original"}, {"role": "assistant", "content": "Copied reply"}]
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("INSERT INTO bayside_sessions VALUES ('branch', 5)")
+            db.execute("INSERT INTO bayside_blobs VALUES ('fork-prefix', 0, ?)", (json.dumps(prefix).encode(),))
+            for seq, kind, body in [
+                (1, "fork", {"prefixBlob": "fork-prefix"}),
+                (4, "input", {"message": {"role": "user", "content": "Continue branch"}}),
+                (5, "message", {"message": {"role": "assistant", "content": "New branch reply"}}),
+            ]:
+                db.execute("INSERT INTO bayside_events VALUES ('branch', ?, ?, ?)", (seq, kind, json.dumps(body)))
+            db.commit()
+
+        rows, cursor = bayside.read_messages(self.path, "branch", tail=3)
+        self.assertEqual([(seq, body["content"]) for seq, body in rows],
+                         [(1, "Copied reply"), (6, "Continue branch"), (7, "New branch reply")])
+        self.assertEqual(cursor, 8)
+        self.assertEqual(bayside.read_messages(self.path, "branch", before=6), (list(enumerate(prefix)), 6))
+        self.assertEqual(bayside.read_messages(self.path, "branch", from_seq=6), (rows[1:], 8))
