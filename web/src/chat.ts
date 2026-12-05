@@ -48,6 +48,7 @@ const RUN_REQUEST_RECOVERY_MAX_ATTEMPTS = 48
 const MAX_STALE_STREAM_KEYS = 128
 const HISTORY_PRELOAD_DELAY_MS = 400
 const MAX_PRELOAD_ATTEMPTS = 24
+const HISTORY_PRELOAD_COOLDOWN_MS = 60_000
 type HistorySnapshot = ReturnType<typeof parseMessagesResponse>
 type HistoryPreload = { sessionId: string; controller: AbortController; promise: Promise<HistorySnapshot | undefined> }
 
@@ -270,7 +271,8 @@ export const useChat = (): UseChat => {
   const messagesRef = useRef<ChatMessage[]>([])
   const historiesRef = useRef(new Map<string, CachedHistory>())
   const historyPreloadRef = useRef<HistoryPreload | undefined>(undefined)
-  const attemptedPreloadsRef = useRef(new Set<string>())
+  const attemptedPreloadsRef = useRef(new Map<string, number>())
+  const historyAccessRevisionRef = useRef(0)
   const openingHistoryRequestRef = useRef<AbortController | undefined>(undefined)
   const cacheableSessionRef = useRef<string | undefined>(undefined)
   const hasOlderRef = useRef(false)
@@ -433,12 +435,12 @@ export const useChat = (): UseChat => {
   }, [])
 
   const subscribe = useCallback(
-    (selectedSessionId: string) => {
+    (selectedSessionId: string, checkpoint?: Pick<HistorySnapshot, "nextSeq" | "offset">) => {
       sendSocket({
         op: "sub",
         sessionId: selectedSessionId,
-        fromSeq: nextSeqRef.current,
-        fromOffset: offsetRef.current,
+        fromSeq: checkpoint?.nextSeq ?? nextSeqRef.current,
+        fromOffset: checkpoint?.offset ?? offsetRef.current,
       })
     },
     [sendSocket],
@@ -450,13 +452,22 @@ export const useChat = (): UseChat => {
   }, [])
 
   const clearHistoryCache = useCallback(() => {
+    historyAccessRevisionRef.current += 1
     openingHistoryRequestRef.current?.abort()
+    olderMessageRequestRef.current?.abort()
     abortHistoryPreload()
     historiesRef.current.clear()
     attemptedPreloadsRef.current.clear()
     cacheableSessionRef.current = undefined
+    messagesRef.current = []
+    hasOlderRef.current = false
+    nextSeqRef.current = 0
+    offsetRef.current = 0
+    setMessages([])
     setHistoryPreview(undefined)
-  }, [abortHistoryPreload])
+    setOlderMessageState(undefined)
+    retireLiveAssistant()
+  }, [abortHistoryPreload, retireLiveAssistant])
 
   const rememberCurrentHistory = useCallback(() => {
     const id = sessionIdRef.current
@@ -483,13 +494,15 @@ export const useChat = (): UseChat => {
     async (selectedSessionId: string, generation: number, discardHistory = false, opening?: {
       preview?: CachedHistory; preload?: HistoryPreload; signal: AbortSignal;
     }) => {
+      const accessRevision = historyAccessRevisionRef.current
       const warmed = await opening?.preload?.promise
-      if (opening?.signal.aborted) return false
-      const result = warmed?.cacheable && warmed.sessionId === selectedSessionId
+      if (opening?.signal.aborted || accessRevision !== historyAccessRevisionRef.current) return false
+      const result = warmed?.sessionId === selectedSessionId && (warmed.running || warmed.messages.length)
         ? warmed
         : await requestHistory(selectedSessionId, opening?.preview ? PRELOAD_TAIL : MESSAGE_TAIL, opening?.signal)
       if (
         opening?.signal.aborted ||
+        accessRevision !== historyAccessRevisionRef.current ||
         result.sessionId !== selectedSessionId ||
         isUnmountedRef.current ||
         generation !== openGenerationRef.current ||
@@ -537,7 +550,7 @@ export const useChat = (): UseChat => {
         const withoutSelected = current.filter((id) => id !== selectedSessionId)
         return result.running ? [...withoutSelected, selectedSessionId] : withoutSelected
       })
-      subscribe(selectedSessionId)
+      subscribe(selectedSessionId, result)
       return nextMessages.length > 0 || result.running
     },
     [reconcileLiveAssistant, requestHistory, resetMessageHistory, subscribe],
@@ -590,6 +603,15 @@ export const useChat = (): UseChat => {
       try {
         const result = await api(`/api/sessions?${params}`, parseSessionsResponse, { cache: "no-store", signal })
         if (signal?.aborted || generation !== listGenerationRef.current || isUnmountedRef.current) return
+        for (const item of result.items) {
+          if (!item.incognito) continue
+          historiesRef.current.delete(item.id)
+          if (historyPreloadRef.current?.sessionId === item.id) abortHistoryPreload()
+          if (item.id === sessionIdRef.current) {
+            cacheableSessionRef.current = undefined
+            setHistoryPreview(undefined)
+          }
+        }
         updateSessions((current) => {
           const firstPageTail = result.items.at(-1)
           const previous =
@@ -631,7 +653,7 @@ export const useChat = (): UseChat => {
         }
       }
     },
-    [api, clearHistoryCache, pushToast, updateSessions],
+    [abortHistoryPreload, api, clearHistoryCache, pushToast, updateSessions],
   )
 
   const refreshSessions = useCallback(async (signal?: AbortSignal) => {
@@ -658,7 +680,8 @@ export const useChat = (): UseChat => {
       const controller = preload?.controller ?? new AbortController()
       openingHistoryRequestRef.current = controller
       rememberCurrentHistory()
-      const preview = cachedHistory(historiesRef.current, selectedSessionId)
+      const privateSession = sessionsRef.current.some(item => item.id === selectedSessionId && item.incognito)
+      const preview = privateSession ? undefined : cachedHistory(historiesRef.current, selectedSessionId)
       releaseQueueEdit()
       queueRequestRef.current?.abort()
       cancelPendingRequests()
@@ -688,17 +711,20 @@ export const useChat = (): UseChat => {
       ) {
         navigateRelay(`/c/${encodeURIComponent(selectedSessionId)}`)
       }
+      function forgetMissingConversation() {
+        historiesRef.current.delete(selectedSessionId)
+        sessionIdRef.current = undefined
+        setSessionId(undefined)
+        setHistoryPreview(undefined)
+        storeSessionSelection()
+        if (location.pathname.startsWith("/c/")) history.replaceState({}, "", "/")
+        pushToast("That conversation is no longer available.")
+      }
       try {
         const exists = await fetchMessages(selectedSessionId, generation, false, {
           preview, preload, signal: controller.signal,
         })
-        if (!exists && !controller.signal.aborted && generation === openGenerationRef.current) {
-          sessionIdRef.current = undefined
-          setSessionId(undefined)
-          storeSessionSelection()
-          if (location.pathname.startsWith("/c/")) history.replaceState({}, "", "/")
-          pushToast("That conversation is no longer available.")
-        }
+        if (!exists && !controller.signal.aborted && generation === openGenerationRef.current) forgetMissingConversation()
         return exists
       } catch (error) {
         if (
@@ -709,10 +735,11 @@ export const useChat = (): UseChat => {
             clearHistoryCache()
             setAuthError("Authentication failed. Sign in again to reconnect.")
           } else if (error instanceof ApiError && error.status === 404) {
-            historiesRef.current.delete(selectedSessionId)
-            setHistoryPreview(undefined)
+            forgetMissingConversation()
+          } else if (!controller.signal.aborted) {
+            pushToast(preview ? "Couldn't refresh this conversation. Showing cached messages."
+              : `Couldn't open the conversation. ${getErrorMessage(error)}`)
           }
-          if (!controller.signal.aborted) pushToast(`Couldn't open the conversation. ${getErrorMessage(error)}`)
         }
         return Boolean(preview && !(error instanceof ApiError && [401, 403, 404].includes(error.status)))
       } finally {
@@ -1868,6 +1895,29 @@ export const useChat = (): UseChat => {
     return () => window.clearInterval(poll)
   }, [api, fetchMessages, pushToast, runningSessionIds])
 
+  const retryCachedHistory = useCallback(async (signal: AbortSignal) => {
+    const id = sessionIdRef.current
+    const generation = openGenerationRef.current
+    if (!id || !historyPreview || openingHistoryRequestRef.current) return
+    try {
+      const exists = await fetchMessages(id, generation, false, { preview: historyPreview, signal })
+      if (!exists && !signal.aborted && id === sessionIdRef.current && generation === openGenerationRef.current) {
+        newChat()
+        pushToast("That conversation is no longer available.")
+      }
+    } catch (error) {
+      if (signal.aborted || id !== sessionIdRef.current || generation !== openGenerationRef.current) return
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+        clearHistoryCache()
+        setAuthError("Authentication failed. Sign in again to reconnect.")
+      } else if (error instanceof ApiError && error.status === 404) {
+        historiesRef.current.delete(id)
+        newChat()
+        pushToast("That conversation is no longer available.")
+      }
+    }
+  }, [clearHistoryCache, fetchMessages, historyPreview, newChat, pushToast])
+
   const isCurrentSessionRunning = !!sessionId && runningSessionIds.includes(sessionId)
   const preloadIds = searchQuery.trim() ? "" : sessions
     .filter(session => session.id !== sessionId && !session.archived && !session.incognito && session.status !== "running")
@@ -1877,7 +1927,7 @@ export const useChat = (): UseChat => {
     .map(session => session.id).join(",")
 
   useEffect(() => {
-    if (!isReady || !isConnected || authError || isOpening || isSending || isCurrentSessionRunning || !preloadIds) return
+    if (!isReady || !isConnected || authError || isOpening || historyPreview || isSending || isCurrentSessionRunning || !preloadIds) return
     const ids = preloadIds.split(",")
     let timer: number | undefined
     let idle: number | undefined
@@ -1901,8 +1951,10 @@ export const useChat = (): UseChat => {
 
     function preload() {
       if (disposed || !canPreloadHistory() || openingHistoryRequestRef.current || historyPreloadRef.current) return
+      const threshold = Date.now() - HISTORY_PRELOAD_COOLDOWN_MS
       const id = ids.find(candidate => candidate !== sessionIdRef.current &&
-        !attemptedPreloadsRef.current.has(candidate) && !cachedHistory(historiesRef.current, candidate))
+        (attemptedPreloadsRef.current.get(candidate) ?? 0) < threshold &&
+        !cachedHistory(historiesRef.current, candidate))
       if (!id) return
       const controller = new AbortController()
       const promise = requestHistory(id, PRELOAD_TAIL, controller.signal).then(result => {
@@ -1917,9 +1969,10 @@ export const useChat = (): UseChat => {
         if (historyPreloadRef.current?.controller === controller) historyPreloadRef.current = undefined
         if (controller.signal.aborted) return
         const attempted = attemptedPreloadsRef.current
-        attempted.add(id)
+        attempted.delete(id)
+        attempted.set(id, Date.now())
         if (attempted.size > MAX_PRELOAD_ATTEMPTS) {
-          const oldest = attempted.values().next().value
+          const oldest = attempted.keys().next().value
           if (oldest !== undefined) attempted.delete(oldest)
         }
         schedule()
@@ -1941,9 +1994,10 @@ export const useChat = (): UseChat => {
       window.removeEventListener("online", connectionChanged)
       window.removeEventListener("offline", connectionChanged)
     }
-  }, [abortHistoryPreload, authError, isConnected, isCurrentSessionRunning, isOpening,
+  }, [abortHistoryPreload, authError, historyPreview, isConnected, isCurrentSessionRunning, isOpening,
     isReady, isSending, preloadIds, requestHistory])
 
+  useAutoRefresh(retryCachedHistory, 10_000, isReady && !authError && !!historyPreview && !isOpening)
   useAutoRefresh(refreshSessions, SESSION_REFRESH_INTERVAL_MS, isReady)
   useAutoRefresh(refreshQueue, QUEUE_REFRESH_INTERVAL_MS, isReady && !!sessionId && !authError && !isOpening)
 

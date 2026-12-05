@@ -119,7 +119,7 @@ class ApiTests(support.IsolatedBackendTest):
         ]
         log.write_text("".join(json.dumps(row) + "\n" for row in rows))
         with patch("server.sessions.session_dir", return_value=self.root), \
-                patch("server._is_running", new=AsyncMock(return_value=False)):
+                patch("server.sessions.session_runtime", new=AsyncMock(return_value={"status": "idle", "incognito": False, "ephemeral": False})):
             async with support.api_client() as client:
                 latest = (await client.get(url, params={"tail": 2})).json()
                 older = (await client.get(url, params={"tail": 2, "before": 3})).json()
@@ -128,6 +128,7 @@ class ApiTests(support.IsolatedBackendTest):
         self.assertEqual([m["seq"] for m in latest["messages"]], [3, 4])
         self.assertTrue(latest["hasOlder"])
         self.assertEqual(latest["nextSeq"], 5)
+        self.assertTrue(latest["cacheable"])
         self.assertEqual(latest["offset"], log.stat().st_size)
         self.assertEqual([m["seq"] for m in older["messages"]], [0, 1])
         self.assertFalse(older["hasOlder"])
@@ -148,6 +149,19 @@ class ApiTests(support.IsolatedBackendTest):
         self.assertEqual(start.await_args.args, ("Hello",))
         self.assertTrue(start.await_args.kwargs['incognito'])
         self.assertEqual(start.await_args.kwargs['project_id'], 'project-1')
+
+    async def test_history_cache_requires_explicit_non_private_runtime_flags(self):
+        async with support.api_client() as client:
+            for runtime in (
+                {},
+                {"status": "idle"},
+                {"status": "idle", "incognito": True, "ephemeral": False},
+                {"status": "idle", "incognito": False, "ephemeral": True},
+            ):
+                with self.subTest(runtime=runtime), patch("server.sessions.session_runtime", new=AsyncMock(return_value=runtime)):
+                    response = await client.get(f"/api/sessions/{support.SESSION_ID}/messages?tail=2")
+                    self.assertEqual(response.status_code, 200)
+                    self.assertFalse(response.json()["cacheable"])
 
     async def test_native_sidechat_history_pages_without_renumbering_live_turns(self):
         transcript = {
