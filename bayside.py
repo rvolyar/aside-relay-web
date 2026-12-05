@@ -13,6 +13,7 @@ log = logging.getLogger("aside-relay.bayside")
 _MESSAGE_ROLES = ("user", "assistant", "toolResult", "system-message")
 _MAX_IMAGE_BYTES = 32 * 1024 * 1024
 _MAX_FORK_PREFIX_BYTES = 32 * 1024 * 1024
+_REQUEST_ID_SQL = "CASE WHEN json_valid(body) THEN json_extract(body, '$.requestId') END"
 
 
 def _read_object(body: str) -> dict:
@@ -93,6 +94,60 @@ def _restore_image_data(db: sqlite3.Connection, session_id: str, seq: int, messa
                 block["data"] = base64.b64encode(data).decode("ascii")
 
 
+def _is_deferred_user_input(event: dict) -> bool:
+    message = event.get("message")
+    return (
+        event.get("mode") in ("followUp", "steer")
+        and isinstance(event.get("requestId"), str)
+        and isinstance(message, dict)
+        and message.get("role") == "user"
+    )
+
+
+def _placed_user_input(
+    db: sqlite3.Connection, session_id: str, placement_seq: int, placement: dict,
+) -> tuple[int, int, dict] | None:
+    request_id = placement.get("requestId")
+    if not isinstance(request_id, str):
+        return None
+    input_seq = placement.get("inputSeq")
+    if type(input_seq) is int:
+        if not 0 <= input_seq < placement_seq:
+            return None
+        row = db.execute(
+            "SELECT seq, body FROM bayside_events WHERE session = ? AND seq = ? AND kind = 'input'",
+            (session_id, input_seq),
+        ).fetchone()
+    else:
+        row = db.execute(
+            f"""SELECT seq, body FROM bayside_events
+                WHERE session = ? AND seq < ? AND kind = 'input' AND {_REQUEST_ID_SQL} = ?
+                ORDER BY seq DESC LIMIT 1""",
+            (session_id, placement_seq, request_id),
+        ).fetchone()
+    if row is None:
+        return None
+    input_seq, body = row
+    event = _read_object(body)
+    if not _is_deferred_user_input(event) or event["requestId"] != request_id:
+        return None
+    media_seq = input_seq
+    message = event["message"]
+    for update_seq, kind, body in db.execute(
+        f"""SELECT seq, kind, body FROM bayside_events
+            WHERE session = ? AND seq > ? AND seq < ? AND kind IN ('update', 'cancel')
+            AND {_REQUEST_ID_SQL} = ? ORDER BY seq""",
+        (session_id, input_seq, placement_seq, request_id),
+    ):
+        if kind == "cancel":
+            return None
+        updated_message = _read_object(body).get("message")
+        if isinstance(updated_message, dict):
+            message = updated_message
+            media_seq = update_seq
+    return input_seq, media_seq, message
+
+
 def read_messages(
     path: Path,
     session_id: str,
@@ -126,20 +181,32 @@ def read_messages(
             cleared = _cleared_sequences(db, session_id)
             order = "DESC" if tail else "ASC"
             events = db.execute(
-                f"""SELECT seq, body FROM bayside_events
-                    WHERE session = ? AND seq >= ? AND seq < ? AND kind IN ('input', 'message')
+                f"""SELECT seq, kind, body FROM bayside_events
+                    WHERE session = ? AND seq >= ? AND seq < ?
+                    AND kind IN ('input', 'message', 'turnStart', 'place')
                     ORDER BY seq {order}""",
                 (session_id, max(0, from_seq - prefix_size), next_seq - prefix_size),
             )
             messages = []
-            for seq, body in events:
+            for seq, kind, body in events:
                 if seq in cleared:
                     continue
-                message = _read_object(body).get("message")
+                event = _read_object(body)
+                media_seq = seq
+                if kind in ("turnStart", "place"):
+                    placed = _placed_user_input(db, session_id, seq, event)
+                    if placed is None or placed[0] in cleared:
+                        continue
+                    # A live reader may already have passed the original queue event.
+                    _, media_seq, message = placed
+                else:
+                    if kind == "input" and _is_deferred_user_input(event):
+                        continue
+                    message = event.get("message")
                 if not isinstance(message, dict) or message.get("role") not in _MESSAGE_ROLES:
                     continue
                 if resolve_media:
-                    _restore_image_data(db, session_id, seq, message)
+                    _restore_image_data(db, session_id, media_seq, message)
                 messages.append((seq + prefix_size, message))
                 if tail and len(messages) >= tail:
                     break

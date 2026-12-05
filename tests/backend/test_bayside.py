@@ -62,6 +62,68 @@ class BaysideTests(unittest.TestCase):
         rows, _ = bayside.read_messages(self.path, "demo", from_seq=7, resolve_media=False)
         self.assertEqual(rows[0][1]["content"][0]["data"], "")
 
+    def test_steer_replaces_a_canceled_followup_and_appears_only_on_placement(self):
+        text = "Use the updated location"
+
+        def write(*events):
+            with closing(sqlite3.connect(self.path)) as db, db:
+                db.executemany("INSERT INTO bayside_events VALUES ('steer', ?, ?, ?)",
+                               ((seq, kind, json.dumps(body)) for seq, kind, body in events))
+                db.execute("INSERT OR REPLACE INTO bayside_sessions VALUES ('steer', ?)",
+                           (events[-1][0],))
+
+        def input_event(seq, request_id, mode):
+            return seq, "input", {
+                "requestId": request_id, "mode": mode,
+                "message": {"role": "user", "timestamp": seq, "content": text},
+            }
+
+        write(input_event(0, "original", "followUp"),
+              (1, "message", {"message": {"role": "assistant", "content": "Working"}}))
+        rows, cursor = bayside.read_messages(self.path, "steer")
+        self.assertEqual([seq for seq, _ in rows], [1])
+        self.assertEqual(cursor, 2)
+
+        write((2, "cancel", {"requestId": "original"}),
+              input_event(3, "steered", "steer"))
+        self.assertEqual(bayside.read_messages(self.path, "steer", from_seq=cursor), ([], 4))
+
+        # Older placement events identify the input only by requestId.
+        write((4, "place", {"requestId": "steered", "turnId": "turn"}),
+              input_event(5, "repeat", "followUp"),
+              (6, "turnStart", {"requestId": "repeat", "inputSeq": 5, "turnId": "next"}))
+        rows, cursor = bayside.read_messages(self.path, "steer", from_seq=4)
+        self.assertEqual([(seq, body["timestamp"], body["content"]) for seq, body in rows],
+                         [(4, 3, text), (6, 5, text)])
+        self.assertEqual(cursor, 7)
+        self.assertEqual([seq for seq, _ in bayside.read_messages(self.path, "steer", before=4)[0]], [1])
+        self.assertEqual([seq for seq, _ in bayside.read_messages(self.path, "steer", tail=2)[0]], [4, 6])
+
+    def test_placed_followup_uses_edited_content_and_its_media_after_the_cursor(self):
+        message = {"role": "user", "content": [
+            {"type": "text", "text": "Edited"},
+            {"type": "image", "data": "", "ref": "preview"},
+        ]}
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("INSERT INTO bayside_sessions VALUES ('edited', 8)")
+            db.execute("INSERT INTO bayside_media_refs VALUES ('preview', 'edited', 5)")
+            events = [
+                (1, "input", {"requestId": "queued", "mode": "followUp",
+                              "message": {"role": "user", "content": "Original"}}),
+                (5, "update", {"requestId": "queued", "message": message}),
+                (6, "update", {"requestId": "queued", "mode": "steer"}),
+                (8, "place", {"requestId": "queued", "inputSeq": 1, "turnId": "turn"}),
+            ]
+            db.executemany("INSERT INTO bayside_events VALUES ('edited', ?, ?, ?)",
+                           ((seq, kind, json.dumps(body)) for seq, kind, body in events))
+        rows, cursor = bayside.read_messages(self.path, "edited", from_seq=7)
+        self.assertEqual(cursor, 9)
+        self.assertEqual(len(rows), 1)
+        seq, body = rows[0]
+        self.assertEqual(seq, 8)
+        self.assertEqual(body["content"][0]["text"], "Edited")
+        self.assertEqual(body["content"][1]["data"], "YQBiYw==")
+
     def test_fork_copies_its_snapshot_before_paginating_live_branch_events(self):
         prefix = [{"role": "user", "content": "Original"}, {"role": "assistant", "content": "Copied reply"}]
         with closing(sqlite3.connect(self.path)) as db:
