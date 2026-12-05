@@ -64,6 +64,47 @@ class ApiTests(support.IsolatedBackendTest):
         for attribute in ('httponly', 'secure', 'samesite=lax', 'path=/'):
             self.assertIn(attribute, cookie)
 
+    async def test_model_catalog_normalizes_default_and_session_model_speed(self):
+        current = {"provider": "openai-codex", "modelId": "synthetic", "thinkingLevel": "high"}
+        available = [{"provider": "openai-codex", "id": "synthetic", "name": "Synthetic",
+                      "availableThinkingLevels": ["low", "high"], "supportsFastMode": True}]
+        expected_items = [{"provider": "openai-codex", "id": "synthetic", "name": "Synthetic",
+                           "thinkingLevels": ["low", "high"], "supportsFastMode": True}]
+        for native_speed, fast_mode in (({"speed": "fast"}, True), ({"speed": "default"}, False),
+                                        ({"fastMode": True}, True), ({}, False)):
+            native_model = {**current, **native_speed}
+            with self.subTest(native_speed=native_speed):
+                self.native_call.side_effect = [available, native_model, available, {"model": native_model}]
+                with patch("server.sessions.session_dir", return_value=self.root):
+                    async with support.api_client() as client:
+                        default = await client.get("/api/models")
+                        existing = await client.get("/api/models", params={"session_id": support.SESSION_ID})
+                for response in (default, existing):
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.json(), {"items": expected_items,
+                                                       "current": {**current, "fastMode": fast_mode}})
+
+    async def test_model_update_preserves_fast_only_for_a_supported_model(self):
+        selection = {"provider": "openai-codex", "modelId": "synthetic", "thinkingLevel": "high"}
+        previous = {"provider": "openai-codex", "modelId": "previous", "thinkingLevel": "low"}
+        for speed_key, fast, default in (("speed", "fast", "default"), ("fastMode", True, False)):
+            for supports_fast in (True, False):
+                native_model = {**selection, speed_key: fast if supports_fast else default}
+                available = [{"provider": "openai-codex", "id": "synthetic",
+                              "availableThinkingLevels": ["low", "high"], "supportsFastMode": supports_fast}]
+                with self.subTest(speed_key=speed_key, supports_fast=supports_fast):
+                    self.native_call.reset_mock()
+                    self.native_call.side_effect = [available, {"model": {**previous, speed_key: fast}},
+                                                    {"model": native_model}]
+                    with patch("server.sessions.session_dir", return_value=self.root):
+                        async with support.api_client() as client:
+                            response = await client.put(f"/api/sessions/{support.SESSION_ID}/model", json=selection)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.json(), {**selection, "fastMode": supports_fast})
+                    self.native_call.assert_awaited_with("sessions.update", {
+                        "accountId": server.ACCOUNT_ID, "sessionId": support.SESSION_ID, "model": native_model,
+                    }, mutation=True)
+
     async def test_message_history_pages_have_exclusive_cursors_and_rewrite_sandbox_links(self):
         url = f"/api/sessions/{support.SESSION_ID}/messages"
         session_file = f"/Users/relay/.aside/u/0/sessions/2026-12-01_{support.SESSION_ID}/artifacts/clip.mp4"

@@ -46,7 +46,7 @@ import native_files
 import native_browser
 import native_queue
 import native_workspace
-from daemon import ACCOUNT_ID, daemon
+from daemon import ACCOUNT_ID, daemon, model_speed_fields, model_uses_fast_speed
 from mcp_client import ReplError, mcp
 
 logging.basicConfig(
@@ -158,6 +158,12 @@ async def api_update_session(session_id: str, payload: dict):
             raise HTTPException(502, "Could not update the conversation.")
 
 
+def _client_model(model: dict) -> dict:
+    return {key: model[key] for key in ("provider", "modelId", "thinkingLevel")} | {
+        "fastMode": model_uses_fast_speed(model),
+    }
+
+
 @app.get("/api/models", dependencies=[Auth])
 async def api_models(session_id: str | None = None):
     try:
@@ -172,7 +178,7 @@ async def api_models(session_id: str | None = None):
         return {"items": [{"id": model["id"], "name": model["name"], "provider": model["provider"],
                            "thinkingLevels": model["availableThinkingLevels"],
                            "supportsFastMode": model["supportsFastMode"]} for model in available],
-                "current": current}
+                "current": _client_model(current)}
     except HTTPException:
         raise
     except Exception:
@@ -203,10 +209,10 @@ async def api_select_model(session_id: str, payload: dict):
                      "thinkingLevel": thinking_level if thinking_level is not None
                          else current["thinkingLevel"] if current["thinkingLevel"] in levels
                          else "high" if "high" in levels else levels[0],
-                     "fastMode": bool(current["fastMode"] and selected["supportsFastMode"])}
+                     **model_speed_fields(current, fast=model_uses_fast_speed(current) and selected["supportsFastMode"])}
             updated = await daemon.call("sessions.update", {"accountId": ACCOUNT_ID,
                 "sessionId": session_id, "model": model}, mutation=True)
-        return updated["model"]
+        return _client_model(updated["model"])
     except HTTPException:
         raise
     except Exception:

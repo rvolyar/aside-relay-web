@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import config
-from daemon import ACCOUNT_ID, daemon, repair_browser_binding
+from daemon import ACCOUNT_ID, daemon, model_speed_fields, model_uses_fast_speed, repair_browser_binding
 import sessions
 
 log = logging.getLogger("aside-relay.runner")
@@ -439,12 +439,12 @@ async def _native_model(*, model: str | None, effort: str | None,
     supports_fast = selected.get("supportsFastMode") is True
     if speed not in (None, "default", "fast"):
         raise ValueError("The selected model speed is invalid")
-    fast_mode = speed == "fast" if speed is not None else bool(current.get("fastMode"))
+    fast_mode = speed == "fast" if speed is not None else model_uses_fast_speed(current)
     return {
         "provider": selected_provider,
         "modelId": selected_model,
         "thinkingLevel": thinking_level,
-        "fastMode": fast_mode and supports_fast,
+        **model_speed_fields(current, fast=fast_mode and supports_fast),
     }
 
 

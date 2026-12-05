@@ -119,6 +119,19 @@ class RunnerTests(support.IsolatedBackendTest):
         self.assertEqual(await runner._native_permission("full-access"), "full-access")
         self.native_call.assert_not_awaited()
 
+    async def test_native_model_uses_aside_2_speed_enum(self):
+        current = {"provider": "openai-codex", "modelId": "terra", "thinkingLevel": "max", "speed": "fast"}
+        catalog = [
+            {"provider": "openai-codex", "id": "terra", "availableThinkingLevels": ["high", "max"], "supportsFastMode": True},
+            {"provider": "aside", "id": "instant", "availableThinkingLevels": ["off"], "supportsFastMode": False},
+        ]
+        self.native_call.side_effect = lambda procedure, *_args: current if procedure == "settings.get" else catalog
+        selected = await runner._native_model(model=None, effort=None, speed=None, provider=None)
+        self.assertEqual(selected, current)
+
+        selected = await runner._native_model(model="aside/instant", effort="off", speed="fast", provider=None)
+        self.assertEqual(selected, {"provider": "aside", "modelId": "instant", "thinkingLevel": "off", "speed": "default"})
+
     async def test_browser_binding_reopens_once_then_retries(self):
         binding = {"accountId": 0, "profileId": "Profile 0"}
         resolve = AsyncMock(side_effect=[ConnectionError("disconnected"), binding])

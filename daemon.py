@@ -20,6 +20,17 @@ AUTH_CHALLENGE_PATH = "/auth/daemon/challenge"
 AUTH_SESSION_PATH = "/auth/daemon/session"
 
 
+def model_uses_fast_speed(model: dict) -> bool:
+    """Aside 2 reports the model speed as an enum instead of a boolean."""
+    return model.get("speed") == "fast" if "speed" in model else model.get("fastMode") is True
+
+
+def model_speed_fields(current: dict, *, fast: bool) -> dict:
+    if "speed" in current:
+        return {"speed": "fast" if fast else "default"}
+    return {"fastMode": fast}
+
+
 class DaemonClient:
     def __init__(self):
         self._token = ""
