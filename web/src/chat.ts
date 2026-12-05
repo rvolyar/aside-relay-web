@@ -305,6 +305,11 @@ export const useChat = (): UseChat => {
     }
   }, [])
 
+  const clearLiveAssistant = useCallback(() => {
+    liveAssistantRef.current = undefined
+    setLiveAssistant(undefined)
+  }, [])
+
   const retireLiveAssistant = useCallback(
     (expectedSessionId?: string, expectedStreamId?: string) => {
       const active = liveAssistantRef.current
@@ -316,10 +321,9 @@ export const useChat = (): UseChat => {
         return
       }
       rememberRetiredStream(active.sessionId, active.streamId)
-      liveAssistantRef.current = undefined
-      setLiveAssistant(undefined)
+      clearLiveAssistant()
     },
-    [rememberRetiredStream],
+    [clearLiveAssistant, rememberRetiredStream],
   )
 
   const reconcileLiveAssistant = useCallback(
@@ -690,7 +694,7 @@ export const useChat = (): UseChat => {
         sendSocket({ op: "unsub", sessionId: previousSessionId })
       }
       const generation = ++openGenerationRef.current
-      retireLiveAssistant()
+      clearLiveAssistant()
       sessionIdRef.current = selectedSessionId
       setSessionId(selectedSessionId)
       messagesRef.current = []
@@ -749,8 +753,8 @@ export const useChat = (): UseChat => {
         }
       }
     },
-    [abortHistoryPreload, cancelPendingRequests, clearHistoryCache, fetchMessages, pushToast, releaseQueueEdit,
-      rememberCurrentHistory, resetMessageHistory, retireLiveAssistant, sendSocket],
+    [abortHistoryPreload, cancelPendingRequests, clearHistoryCache, clearLiveAssistant, fetchMessages, pushToast,
+      releaseQueueEdit, rememberCurrentHistory, resetMessageHistory, sendSocket],
   )
 
   const refreshMessages = useCallback(async () => {
@@ -816,7 +820,7 @@ export const useChat = (): UseChat => {
     const previousSessionId = sessionIdRef.current
     if (previousSessionId) sendSocket({ op: "unsub", sessionId: previousSessionId })
     openGenerationRef.current += 1
-    retireLiveAssistant()
+    clearLiveAssistant()
     sessionIdRef.current = undefined
     setSessionId(undefined)
     queueBaseRef.current = undefined
@@ -833,7 +837,7 @@ export const useChat = (): UseChat => {
     offsetRef.current = 0
     storeSessionSelection()
     if (location.pathname !== "/") navigateRelay("/")
-  }, [abortHistoryPreload, cancelPendingRequests, releaseQueueEdit, rememberCurrentHistory, resetMessageHistory, retireLiveAssistant, sendSocket])
+  }, [abortHistoryPreload, cancelPendingRequests, clearLiveAssistant, releaseQueueEdit, rememberCurrentHistory, resetMessageHistory, sendSocket])
 
   const settlePendingRequest = useCallback(
     (requestId: string, accepted: boolean, error?: string) => {
