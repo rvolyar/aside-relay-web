@@ -4,6 +4,55 @@ const RELATIVE_IMAGE_PATH = 'tmp/image.webp';
 const IMAGE_API_PATH = `/api/sessions/${SESSION_A}/file/${RELATIVE_IMAGE_PATH}`;
 const IMAGE_BODY = '<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"><rect width="3" height="2" fill="red"/></svg>';
 
+for (const haptics of [false, true]) {
+  test(`iPhone + opens the native file chooser with haptics ${haptics ? 'on' : 'off'}`, async ({ page, isMobile, mockAside }) => {
+    test.skip(!isMobile, 'iPhone attachment flow');
+    await page.addInitScript(enabled => localStorage.setItem('asideRelaySendHaptics', enabled ? 'on' : 'off'), haptics);
+    const photo = 'portrait-stripes.heic';
+    const document = 'README.md';
+    const uploads: string[] = [];
+    const previewUrl = '/api/upload/native-picker-photo.jpg';
+    await page.route('**/api/upload', route => {
+      const name = decodeURIComponent(route.request().headers()['x-filename']);
+      uploads.push(name);
+      return route.fulfill({ json: name === photo
+        ? { id: 'picker-photo', name: 'portrait-stripes.jpg', mime: 'image/jpeg', bytes: 8, url: previewUrl }
+        : { id: 'picker-document', name, mime: 'text/markdown', bytes: 8, url: '/api/upload/picker-document' } });
+    });
+    await page.route(`**${previewUrl}`, route => route.fulfill({ contentType: 'image/svg+xml', body: IMAGE_BODY }));
+
+    await page.goto(`/c/${SESSION_A}`);
+    if (!haptics) await page.locator('#header').getByRole('button', { name: 'New chat', exact: true }).tap();
+    const draft = page.getByRole('textbox', { name: 'Message' });
+    await draft.fill('Keep this draft');
+    const plus = page.getByRole('button', { name: 'Attach photos or files' });
+    const target = haptics ? plus.locator('xpath=following-sibling::input[@data-haptic-target]') : plus;
+    let pickerCount = 0;
+    page.on('filechooser', () => ++pickerCount);
+    async function openPicker() {
+      const [picker] = await Promise.all([page.waitForEvent('filechooser'), target.tap()]);
+      await expect(page.getByRole('dialog', { name: 'Add to message' })).toHaveCount(0);
+      expect(picker.isMultiple()).toBe(true);
+      return picker;
+    }
+
+    const canceled = await openPicker();
+    await canceled.setFiles([]);
+    await expect(draft).toHaveValue('Keep this draft');
+    expect(uploads).toEqual([]);
+
+    const picker = await openPicker();
+    await picker.setFiles([`tests/fixtures/${photo}`, document]);
+    await expect(page.getByRole('img', { name: 'portrait-stripes.jpg' })).toHaveAttribute('src', previewUrl);
+    await expect(page.getByRole('button', { name: 'Remove ' + document })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
+    await expect(draft).toHaveValue('Keep this draft');
+    expect(uploads).toEqual([photo, document]);
+    expect(pickerCount).toBe(2);
+    expect(mockAside.socketMessages.filter(message => message.op === 'run' || message.op === 'continue')).toEqual([]);
+  });
+}
+
 test('HEIC uploads use the converted JPEG preview and can be sent', async ({ page }) => {
   const filename = 'portrait-stripes.heic';
   const previewUrl = '/api/upload/converted-photo.jpg';
@@ -72,7 +121,7 @@ test('PDF, Word, audio, and movie clipboard files join one draft once and can be
   ]);
 });
 
-test('local clipboard references offer the Files picker and ordinary text and links keep pasting', async ({ page, mockAside }) => {
+test('local clipboard references offer the Files picker and ordinary text and links keep pasting', async ({ page, mockAside, isMobile }) => {
   await page.goto(`/c/${SESSION_A}`);
   const draft = page.getByRole('textbox', { name: 'Message' });
   for (const value of ['A paragraph', 'https://example.com/report.pdf']) {
@@ -89,7 +138,7 @@ test('local clipboard references offer the Files picker and ordinary text and li
     return !element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
   });
   expect(wasHandled).toBe(true);
-  await expect(page.getByText('The copied file is unavailable. Use + → Upload files to attach it.')).toBeVisible();
+  await expect(page.getByText(isMobile ? 'The copied file is unavailable. Tap + to attach it.' : 'The copied file is unavailable. Use + → Upload files to attach it.')).toBeVisible();
   await expect(draft).toHaveValue('');
   expect(mockAside.calls.filter(call => call.path === '/api/upload')).toHaveLength(0);
   const picker = page.locator('input[type="file"]').first();

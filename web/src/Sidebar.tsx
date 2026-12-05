@@ -3,7 +3,7 @@ import { APP_NAME } from './brand';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import { Virtuoso } from 'react-virtuoso';
-import { ArrowDownUp, Check, ChevronDown, ChevronRight, Ellipsis, EyeOff, Grid2X2, List, Pin, Plus, Search, Settings2, X } from 'lucide-react';
+import { ArrowDownUp, AtSign, Check, ChevronDown, ChevronRight, Ellipsis, EyeOff, Grid2X2, List, Pin, Plus, Search, Settings2, X } from 'lucide-react';
 import type { ChatSession, SessionSettings, UseChat } from './types';
 import type { SessionMenuTarget } from './SessionMenu';
 import { tokens } from './tokens.stylex';
@@ -88,8 +88,9 @@ export function useSidebarMetadata({ request, isReady, authError }: Pick<UseChat
   return { projects: projects ?? NO_PROJECTS, recentLimit: recentLimit ?? DEFAULT_RECENT_CHAT_LIMIT, isLoading, refreshProjects };
 }
 
-export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNewIncognito, onOpen, onSettings, onBrowser, onMenu }: {
+export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNewIncognito, onOpen, onSettings, onBrowser, onAddContext, onMenu }: {
   chat: UseChat; drafts: Readonly<Record<string, string>>; metadata: ReturnType<typeof useSidebarMetadata>; isDrawer?: boolean; onClose?: () => void; onNew: () => void; onNewIncognito?: () => void; onOpen: (id: string) => void; onSettings: () => void; onBrowser: () => void; onMenu: (target: SessionMenuTarget) => void;
+  onAddContext?: () => void;
 }) {
   const { projects, recentLimit, refreshProjects } = metadata;
   const [isShowingAll, setShowingAll] = useState(false);
@@ -306,7 +307,11 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
       {!rows.length && <p role="status" {...stylex.props(styles.empty)}>{isLoadingRecent || isExpanded && (isLoadingNative || !isCurrentQuery) ? 'Loading conversations…' : nativeError ? 'Could not load conversations.' : chat.isLoadingSessions ? 'Loading conversations…' : chat.authError ? 'Connect in Settings to see your conversations.' : chat.searchQuery || projectIds.length || statuses.length ? 'No matching conversations' : view === 'archived' ? 'No archived conversations.' : 'Your conversations will appear here.'}</p>}
     </div>
     {!isLoadingRecent && !chat.searchQuery.trim() && (isShowingAll || !showPinned || recentSessions.length > recentLimit || chat.hasMore) && <Button {...stylex.props(styles.showAll)} aria-expanded={isShowingAll} onClick={() => { if (!isShowingAll) refreshProjects(); setShowingAll(!isShowingAll); setView('active'); setProjectIds([]); setStatuses([]); setFilterMenu(undefined); }}>{isShowingAll ? 'Show recent' : 'Show all'}<ChevronRight size={16} aria-hidden="true" /></Button>}
-    <div {...stylex.props(styles.bottom)}><HapticPress fullWidth><button {...stylex.props(styles.nav)} onClick={onBrowser}><BrowserIcon size={19} />Browser</button></HapticPress><HapticPress fullWidth><button {...stylex.props(styles.nav)} onClick={onSettings}><Settings2 size={19} strokeWidth={ICON_STROKE} />Settings<span {...stylex.props(styles.connection, chat.isConnected && styles.connected)} role="img" aria-label={chat.isConnected ? 'Connected' : 'Disconnected'} /></button></HapticPress></div>
+    <div {...stylex.props(styles.bottom)}>
+      <HapticPress fullWidth><button {...stylex.props(styles.nav)} onClick={onBrowser}><BrowserIcon size={19} />Browser</button></HapticPress>
+      {onAddContext && <HapticPress fullWidth><button type="button" aria-haspopup="dialog" {...stylex.props(styles.nav)} onClick={onAddContext}><AtSign size={19} strokeWidth={ICON_STROKE} aria-hidden="true" />Add context</button></HapticPress>}
+      <HapticPress fullWidth><button {...stylex.props(styles.nav)} onClick={onSettings}><Settings2 size={19} strokeWidth={ICON_STROKE} />Settings<span {...stylex.props(styles.connection, chat.isConnected && styles.connected)} role="img" aria-label={chat.isConnected ? 'Connected' : 'Disconnected'} /></button></HapticPress>
+    </div>
   </aside>;
 }
 

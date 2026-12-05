@@ -83,9 +83,11 @@ test('tactile navigation works across the sidebar, composer, browser and activit
   await details.getByRole('button', { name: 'Close', exact: true }).tap();
   await expect(details).toBeHidden();
 
-  await tap('Add to message');
+  await tap('Open conversations');
+  await tap('Add context');
   const attachment = page.getByRole('dialog', { name: 'Add to message' });
-  await expect(attachment).toBeVisible();
+  await expect(attachment.getByRole('button', { name: 'Upload folder' })).toBeVisible();
+  await expect(drawer).toBeHidden();
   await attachment.getByRole('button', { name: 'Close', exact: true }).tap();
   await expect(attachment).toBeHidden();
 

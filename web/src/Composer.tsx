@@ -20,9 +20,13 @@ const COMPACT_DRAFT_HEIGHT = 28;
 const MAX_DRAFT_HEIGHT = 160;
 const METER_BARS = 20;
 
-export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision, notify, textSize, uiFont, keyboardSize, runOptions, activitySlotRef }: {
+export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision, notify, textSize, uiFont, keyboardSize, runOptions, activitySlotRef, useNativeFilePicker, isAddingContext, onOpenContext, onCloseContext }: {
   chat: UseChat; onBrowser: () => void; draft: string; draftKey: string; setDraft: (value: string) => void; revision: number; notify: (text: string, kind?: 'error' | 'success') => void; textSize: number; uiFont: string; keyboardSize: 'closed' | 'normal' | 'compact'; runOptions?: RunOptions;
   activitySlotRef: RefCallback<HTMLDivElement>;
+  useNativeFilePicker: boolean;
+  isAddingContext: boolean;
+  onOpenContext: () => void;
+  onCloseContext: () => void;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const modelSelection = useModelSelection(chat, notify);
@@ -60,7 +64,6 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
     window.addEventListener('aside:preferences-changed', refreshPreference);
     return () => { controller.abort(); window.removeEventListener('aside:preferences-changed', refreshPreference); };
   }, [chat.request, chat.isReady, chat.authError]);
-  const [isAddingContext, setAddingContext] = useState(false);
   const isNewChat = !chat.sessionId;
   const isMobileKeyboard = keyboardSize !== 'closed';
   const draftHeightLimit = keyboardSize === 'compact' ? 48 : isMobileKeyboard ? 76 : MAX_DRAFT_HEIGHT;
@@ -178,7 +181,7 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
       return true;
     }
     if (!hasFileItems(transfer) && !hasLocalFileReference(transfer)) return false;
-    notify('The copied file is unavailable. Use + → Upload files to attach it.', 'error');
+    notify(useNativeFilePicker ? 'The copied file is unavailable. Tap + to attach it.' : 'The copied file is unavailable. Use + → Upload files to attach it.', 'error');
     return true;
   }
 
@@ -264,6 +267,10 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
     if (moveFocus) requestAnimationFrame(() => micButton.current?.focus({ preventScroll: true }));
   }
 
+  function openFilePicker() {
+    fileInput.current?.click();
+  }
+
   return <footer id="composer" {...stylex.props(styles.footer, !isMobileKeyboard && styles.narrowFooter, isExpanded && styles.expandedFooter, isMobileKeyboard && styles.keyboardFooter)} onFocusCapture={() => setFocus(true)} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocus(false); }}>
     <div {...stylex.props(styles.tools, isNewChat && styles.newChatTools, isMobileKeyboard && styles.keyboardTools)}>
       <div ref={activitySlotRef} {...stylex.props(styles.activitySlot)} />
@@ -278,7 +285,15 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
       </AnimatePresence>
       {hasFailedUpload && <p role="status" {...stylex.props(styles.uploadWarning)}>Remove failed attachments before sending.</p>}
       {dictationState?.phase === 'error' && <div {...stylex.props(styles.dictationWarning)}><span id="dictation-error" role="alert">{dictationState.message}</span><IconButton label="Dismiss dictation error" onClick={() => dictation.cancel()}><X size={16} strokeWidth={ICON_STROKE} /></IconButton></div>}
-      {!isDictating && <div {...stylex.props(styles.inputActions)}><IconButton haptic label="Add to message" aria-haspopup="dialog" style={{ width: 36, height: 36 }} disabled={isInputDisabled} onClick={() => setAddingContext(true)}><Plus size={24} strokeWidth={ICON_STROKE} /></IconButton></div>}
+      <div {...stylex.props(styles.inputActions, isDictating && styles.hiddenInputActions)}>
+        <IconButton haptic={useNativeFilePicker ? openFilePicker : true} label={useNativeFilePicker ? 'Attach photos or files' : 'Add to message'}
+          aria-haspopup={useNativeFilePicker ? undefined : 'dialog'} style={{ width: 36, height: 36 }} disabled={isInputDisabled} onClick={useNativeFilePicker ? openFilePicker : onOpenContext}>
+          <Plus size={24} strokeWidth={ICON_STROKE} aria-hidden="true" />
+        </IconButton>
+        <input ref={fileInput} type="file" accept={ATTACHMENT_ACCEPT} multiple hidden={!useNativeFilePicker} tabIndex={-1} aria-hidden="true"
+          {...stylex.props(useNativeFilePicker && styles.filePickerAnchor)}
+          onChange={event => { void addFiles([...event.target.files || []]); event.target.value = ''; }} />
+      </div>
       <textarea ref={input} id="draft" aria-label="Message" placeholder={chat.authError ? 'Connect in Settings' : chat.isRunning ? 'Follow up' : 'Message'} rows={1} value={draft} disabled={isInputDisabled} {...stylex.props(styles.input, isExpanded && styles.expandedInput, isDictating && styles.dictationDraft, isDictating && dictationState.phase !== 'transcribing' && !draft && styles.hiddenDraft)} onChange={event => { draftRef.current = event.target.value; setDraft(event.target.value); }} onPaste={event => { if (attachTransferredFiles(event.clipboardData)) event.preventDefault(); }} onKeyDown={event => { if (event.key === 'Enter' && !isDictating && !event.shiftKey && !event.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) { event.preventDefault(); submit(); } }} />
       {isDictating ? <div role="group" aria-label="Voice dictation" {...stylex.props(styles.dictationRow)}>
         <IconButton haptic={cancelDictation} ref={cancelDictationButton} label="Cancel dictation" style={{ width: 38, height: 38 }} onClick={event => cancelDictation(event.detail === 0)}><X size={20} strokeWidth={ICON_STROKE} aria-hidden="true" /></IconButton>
@@ -298,11 +313,10 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
             submit();
           }} />}
         </span>}</div>}
-      <input ref={fileInput} type="file" accept={ATTACHMENT_ACCEPT} multiple hidden onChange={event => { void addFiles([...event.target.files || []]); event.target.value = ''; }} />
       <input ref={element => { folderInput.current = element; element?.setAttribute('webkitdirectory', ''); }} type="file" multiple hidden onChange={event => { void addFiles([...event.target.files || []]); event.target.value = ''; }} />
     </form>
-    <AnimatePresence>{isAddingContext && <Suspense key="context" fallback={<Sheet title="Add to message" onClose={() => setAddingContext(false)} isWide><p role="status">Loading attachment options…</p></Sheet>}>
-      <ContextPicker request={chat.request} sessionId={chat.sessionId} onSelect={addContext} onChooseFiles={() => fileInput.current?.click()} onChooseFolder={() => folderInput.current?.click()} onClose={() => setAddingContext(false)} />
+    <AnimatePresence>{isAddingContext && <Suspense key="context" fallback={<Sheet title="Add to message" onClose={onCloseContext} isWide><p role="status">Loading attachment options…</p></Sheet>}>
+      <ContextPicker request={chat.request} sessionId={chat.sessionId} onSelect={addContext} onChooseFiles={openFilePicker} onChooseFolder={() => folderInput.current?.click()} onClose={onCloseContext} />
     </Suspense>}</AnimatePresence>
   </footer>;
 }
@@ -373,7 +387,10 @@ const styles = stylex.create({
   keyboardBrowserLabel: { display: { default: 'block', '@media (max-width: 350px)': 'none' }, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   largeBrowserLabel: { display: { default: 'block', '@media (max-width: 420px)': 'none' } },
   toolIcon: { flexShrink: 0, display: 'flex' },
-  inputActions: { display: 'flex', alignItems: 'center', gap: 0 },
+  inputActions: { position: 'relative', display: 'flex', alignItems: 'center', gap: 0 },
+  hiddenInputActions: { display: 'none' },
+  // Give WebKit the Plus button's bounds when it places the native menu.
+  filePickerAnchor: { position: 'absolute', inset: 0, width: '100%', height: '100%', padding: 0, opacity: 0, pointerEvents: 'none' },
   submitActions: { display: 'flex', gridColumn: 3, alignItems: 'center', gap: 4, minWidth: 0 },
   dictationRow: { gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, minHeight: 38 },
   dictationDraft: { order: -1, gridColumn: '1 / -1', padding: '6px 10px 4px' },

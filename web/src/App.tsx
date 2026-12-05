@@ -67,6 +67,7 @@ export function App() {
   const sidebarMetadata = useSidebarMetadata(chat);
   const shouldReduceMotion = useReducedMotion();
   const [isMobileLayout, setMobileLayout] = useState(() => matchMedia(MOBILE_LAYOUT_QUERY).matches);
+  const useNativeFilePicker = isMobileLayout && matchMedia('(pointer: coarse)').matches;
   useEffect(() => {
     const media = matchMedia(MOBILE_LAYOUT_QUERY);
     const onChange = () => setMobileLayout(media.matches);
@@ -86,6 +87,7 @@ export function App() {
   const [announcement, setAnnouncement] = useState('');
   const announcedRunRef = useRef({ sessionId: chat.sessionId, isRunning: false });
   const [isDrawer, setDrawer] = useState(false);
+  const [isAddingContext, setAddingContext] = useState(false);
   const [menuSession, setMenuSession] = useState<SessionMenuTarget>();
   const [renameTarget, setRenameTarget] = useState<Pick<ChatSession, 'id' | 'title'>>();
   const [panel, setPanel] = useState<Panel | undefined>(() => panelsByPath[location.pathname]);
@@ -162,9 +164,14 @@ export function App() {
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
   }, [themeMode, appearance]);
-  function newChat() { chat.newChat(); setRunOptions(undefined); setRevision(value => value + 1); setDrawer(false); setMenuSession(undefined); changeAtBottom(true); }
+  function newChat() { chat.newChat(); setRunOptions(undefined); setRevision(value => value + 1); setDrawer(false); setMenuSession(undefined); setAddingContext(false); changeAtBottom(true); }
   function newIncognitoChat() { newChat(); setRunOptions({ mode: 'incognito' }); }
-  function openSession(id: string) { if (id !== chat.sessionId || chat.isShowingCachedHistory && !chat.isOpening) void chat.openSession(id); setRunOptions(undefined); setRevision(value => value + 1); setDrawer(false); setMenuSession(undefined); changeAtBottom(true); }
+  function openSession(id: string) { if (id !== chat.sessionId || chat.isShowingCachedHistory && !chat.isOpening) void chat.openSession(id); setRunOptions(undefined); setRevision(value => value + 1); setDrawer(false); setMenuSession(undefined); setAddingContext(false); changeAtBottom(true); }
+  function openContextPicker() {
+    setDrawer(false);
+    setMenuSession(undefined);
+    setAddingContext(true);
+  }
   function openPanel(next: Panel, targetId?: string) { const sessionId = targetId ?? chat.sessionId; const path = next === 'browser' ? '/tabs' : next === 'files' && sessionId ? '/files?session=' + encodeURIComponent(sessionId) : '/' + next; setBrowserTarget(next === 'browser' ? targetId : undefined); if (next === 'files') setFilesSessionId(sessionId); setPanel(next); setDrawer(false); if (panel) history.replaceState({ panel: next }, '', path); else navigateRelay(path, { panel: next }); }
   function closePanel() { setPanel(undefined); setBrowserTarget(undefined); history.replaceState({}, '', chat.sessionId ? '/c/' + encodeURIComponent(chat.sessionId) : '/'); }
   function composeContext({ text }: { messageId: string; text: string }) { setDraft(current => `${text.split('\n').map(line => '> ' + line).join('\n')}\n\n${current}`); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('#draft')?.focus({ preventScroll: true })); }
@@ -258,7 +265,7 @@ export function App() {
     };
   }, [isDrawer, isMobileLayout]);
   useEffect(() => {
-    const onPop = () => { setPanel(panelsByPath[location.pathname]); setFilesSessionId(new URLSearchParams(location.search).get('session') ?? undefined); setDrawer(false); setMenuSession(undefined); };
+    const onPop = () => { setPanel(panelsByPath[location.pathname]); setFilesSessionId(new URLSearchParams(location.search).get('session') ?? undefined); setDrawer(false); setMenuSession(undefined); setAddingContext(false); };
     window.addEventListener('popstate', onPop); return () => window.removeEventListener('popstate', onPop);
   }, []);
   useEffect(() => {
@@ -388,9 +395,10 @@ export function App() {
       </div>
       {isMobileLayout && browserPreview}
       {chat.isReady && !chat.isOpening && !chat.isShowingCachedHistory && !chat.authError && <SessionWorkspace chat={chat} notify={notify} onOpenSession={openSession} onOutputs={() => openPanel('files')} onStateChange={setWorkspaceState} compactToolbarTarget={keyboardSize === 'closed' ? null : composerActivitySlot} largeText={textSize >= 175} />}
-      <Composer runOptions={runOptions} chat={chat} onBrowser={() => openPanel('browser')} draft={draft} draftKey={draftKey} setDraft={setDraft} revision={revision} notify={notify} textSize={textSize} uiFont={appearance.uiFont} keyboardSize={keyboardSize} activitySlotRef={setComposerActivitySlot} />
+      <Composer runOptions={runOptions} chat={chat} onBrowser={() => openPanel('browser')} draft={draft} draftKey={draftKey} setDraft={setDraft} revision={revision} notify={notify} textSize={textSize} uiFont={appearance.uiFont} keyboardSize={keyboardSize} activitySlotRef={setComposerActivitySlot}
+        useNativeFilePicker={useNativeFilePicker} isAddingContext={isAddingContext && !chat.authError} onOpenContext={openContextPicker} onCloseContext={() => setAddingContext(false)} />
     </main>
-    {isDrawer && <Drawer onClose={() => { setMenuSession(undefined); setDrawer(false); }}><Sidebar chat={chat} drafts={drafts} metadata={sidebarMetadata} isDrawer onClose={() => { setMenuSession(undefined); setDrawer(false); }} onNew={newChat} onNewIncognito={newIncognitoChat} onOpen={openSession} onSettings={() => openPanel('settings')} onBrowser={() => openPanel('browser')} onMenu={setMenuSession} /></Drawer>}
+    {isDrawer && <Drawer onClose={() => { setMenuSession(undefined); setDrawer(false); }}><Sidebar chat={chat} drafts={drafts} metadata={sidebarMetadata} isDrawer onClose={() => { setMenuSession(undefined); setDrawer(false); }} onNew={newChat} onNewIncognito={newIncognitoChat} onOpen={openSession} onSettings={() => openPanel('settings')} onBrowser={() => openPanel('browser')} onAddContext={useNativeFilePicker && chat.isReady && !chat.authError ? openContextPicker : undefined} onMenu={setMenuSession} /></Drawer>}
     <AnimatePresence mode="wait">
       {panel === 'settings' ? <Dialog key="settings" title="Settings" onClose={closePanel}>
         <Settings chat={chat} notifications={notifications} notify={notify} isDarkMode={theme === 'dark'} onThemeToggle={() => changeThemeMode(theme === 'light' ? 'dark' : 'light')} themeMode={themeMode} onThemeModeChange={changeThemeMode} appearance={appearance} onAppearanceChange={changeAppearance} textSize={textSize} onTextSizeChange={changeTextSize} onWorkspace={() => openPanel('workspace')} haptics={haptics} onHapticsChange={enabled => {
