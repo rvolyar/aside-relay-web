@@ -6,27 +6,44 @@ import { DialogActions } from './Dialog';
 import { tokens } from './tokens.stylex';
 
 export type MediaFormat = 'mp3' | 'mp4';
+export type DownloadFormat = MediaFormat | 'pdf';
+
+const DOWNLOAD_MIME: Record<DownloadFormat, string> = {
+  mp3: 'audio/mpeg',
+  mp4: 'video/mp4',
+  pdf: 'application/pdf',
+};
 
 export function getMediaFormat(path: string): MediaFormat | undefined {
   const extension = path.split(/[?#]/, 1)[0].match(/\.(mp3|mp4)$/i)?.[1].toLowerCase();
   return extension === 'mp3' || extension === 'mp4' ? extension : undefined;
 }
 
-export function MediaDownload({ href, format }: { href: string; format: MediaFormat }) {
+export function canShareDownloads() {
+  return 'standalone' in navigator && navigator.standalone === true && typeof navigator.share === 'function';
+}
+
+export function FileDownload({ href, format }: { href: string; format: DownloadFormat }) {
   const label = format.toUpperCase();
-  if ('standalone' in navigator && navigator.standalone === true && typeof navigator.share === 'function') {
-    return <SaveMedia href={href} format={format} />;
+  if (canShareDownloads()) {
+    return <SaveFile href={href} format={format} />;
   }
   return <DialogActions><a href={href} download target="_blank" rel="noopener">Download {label}</a></DialogActions>;
 }
 
-function SaveMedia({ href, format }: { href: string; format: MediaFormat }) {
+function SaveFile({ href, format }: { href: string; format: DownloadFormat }) {
   const label = format.toUpperCase();
   const pending = useRef<AbortController>(null);
   const [preparing, setPreparing] = useState(false);
   const [file, setFile] = useState<File>();
   const [error, setError] = useState('');
-  useEffect(() => () => pending.current?.abort(), []);
+  useEffect(() => {
+    if (format === 'pdf') void prepare();
+    return () => {
+      pending.current?.abort();
+      pending.current = null;
+    };
+  }, [href, format]);
 
   async function prepare() {
     if (pending.current) return;
@@ -38,16 +55,18 @@ function SaveMedia({ href, format }: { href: string; format: MediaFormat }) {
       const response = await fetch(href, { signal: request.signal });
       if (!response.ok || response.redirected) throw new Error();
       const bytes = await response.blob();
-      if (!bytes.size || bytes.type.startsWith('text/')) throw new Error();
-      const pathName = href.split('/').at(-1) || `attachment.${format}`;
+      if (!bytes.size || bytes.type.startsWith('text/') || (format === 'pdf' && bytes.type !== DOWNLOAD_MIME.pdf)) throw new Error();
+      const pathName = href.split(/[?#]/, 1)[0].split('/').at(-1) || `attachment.${format}`;
       let name = pathName;
       try { name = decodeURIComponent(pathName); } catch { /* Keep the original filename. */ }
-      if (!request.signal.aborted) setFile(new File([bytes], name, { type: format === 'mp4' ? 'video/mp4' : 'audio/mpeg' }));
+      if (!request.signal.aborted) setFile(new File([bytes], name, { type: DOWNLOAD_MIME[format] }));
     } catch {
       if (!request.signal.aborted) setError('Could not download the file. Try again.');
     } finally {
-      pending.current = null;
-      if (!request.signal.aborted) setPreparing(false);
+      if (pending.current === request) {
+        pending.current = null;
+        setPreparing(false);
+      }
     }
   }
 

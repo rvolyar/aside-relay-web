@@ -18,7 +18,7 @@ import { VISUAL_MESSAGE_PREFIX, visualDocument, visualTheme } from './visual';
 import { Activity } from './Activity';
 import { useMessageMenu } from './useMessageMenu';
 import { QueuedBubble } from './QueuedMessages';
-import { MediaDownload, MediaPlayer, type MediaFormat } from './MediaPlayer';
+import { canShareDownloads, FileDownload, MediaPlayer, type DownloadFormat } from './MediaPlayer';
 import { Button } from './Button';
 import { Dialog, DialogActions, DialogDescription } from './Dialog';
 import { DraftCard } from './DraftCard';
@@ -578,22 +578,38 @@ const markdownComponents: Components = {
   },
   a: function MarkdownLink({ href, children, title }) {
     const { sessionId } = useContext(MarkdownContext);
+    const pdfHref = href && conversationPdfHref(href, sessionId);
+    if (pdfHref && canShareDownloads()) return <AttachmentLink href={pdfHref} format="pdf">{children}</AttachmentLink>;
     const format = href?.match(/\.(mp3|mp4)$/i)?.[1].toLowerCase();
     if (href && (format === 'mp3' || format === 'mp4')) {
       const isRelayFile = /^\/api\/(?:sessions\/[A-Za-z0-9]{12,32}\/file\/.+|upload\/[^/]+)$/i.test(href);
-      if (isRelayFile) return <MediaLink href={href} format={format}>{children}</MediaLink>;
+      if (isRelayFile) return <AttachmentLink href={href} format={format}>{children}</AttachmentLink>;
       if (sessionId && !/^(?:[a-z][a-z\d+.-]*:|[/#?])/i.test(href)) {
-        return <MediaLink href={`/api/sessions/${encodeURIComponent(sessionId)}/file/${href}`} format={format}>{children}</MediaLink>;
+        return <AttachmentLink href={`/api/sessions/${encodeURIComponent(sessionId)}/file/${href}`} format={format}>{children}</AttachmentLink>;
       }
     }
-    return <a href={href} title={title} aria-label={title?.startsWith(CITATION_TITLE_PREFIX) ? title : undefined} {...stylex.props(title?.startsWith(CITATION_TITLE_PREFIX) && styles.citation)} target="_blank" rel="noopener noreferrer">{children}</a>;
+    return <a href={pdfHref || href} title={title} aria-label={title?.startsWith(CITATION_TITLE_PREFIX) ? title : undefined} {...stylex.props(title?.startsWith(CITATION_TITLE_PREFIX) && styles.citation)} target="_blank" rel="noopener noreferrer">{children}</a>;
   },
 };
 
-function MediaLink({ href, format, children }: { href: string; format: MediaFormat; children: ReactNode }) {
+function conversationPdfHref(href: string, sessionId?: string) {
+  const path = href.split(/[?#]/, 1)[0];
+  if (!/\.pdf$/i.test(path)) return;
+  if (/^\/api\/(?:sessions\/[A-Za-z0-9]{12,32}\/file\/.+|native\/files\/sessions\/[A-Za-z0-9]{12,32}\/artifacts\/.+|upload\/[^/]+)$/.test(path)) return href;
+  if (!sessionId || /^(?:[a-z][a-z\d+.-]*:|[/\\])/i.test(path)) return;
+  const relative = href.replace(/^\.\//, '');
+  const segments = relative.split(/[?#]/, 1)[0].split('/');
+  if (segments.some(segment => !segment || /^(?:\.|%2e){1,2}$/i.test(segment) || /\\|%2f|%5c/i.test(segment))) return;
+  const id = encodeURIComponent(sessionId);
+  return segments[0] === 'artifacts' || segments[0] === 'output'
+    ? `/api/native/files/sessions/${id}/artifacts/${relative}`
+    : `/api/sessions/${id}/file/${relative}`;
+}
+
+function AttachmentLink({ href, format, children }: { href: string; format: DownloadFormat; children: ReactNode }) {
   const [isOpen, setOpen] = useState(false);
   const isVideo = format === 'mp4';
-  const title = typeof children === 'string' ? children : isVideo ? 'Video preview' : 'Audio preview';
+  const title = typeof children === 'string' ? children : isVideo ? 'Video preview' : format === 'pdf' ? 'PDF document' : 'Audio preview';
   return <>
     <a href={href} aria-haspopup="dialog" onClick={event => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -601,8 +617,8 @@ function MediaLink({ href, format, children }: { href: string; format: MediaForm
       setOpen(true);
     }}>{children}</a>
     {isOpen && <Dialog title={title} onClose={() => setOpen(false)} disablePointerDismissal={isVideo}>
-      <MediaPlayer src={href} title={title} format={format} inlineOnly />
-      <MediaDownload key={href} href={href} format={format} />
+      {format !== 'pdf' && <MediaPlayer src={href} title={title} format={format} inlineOnly />}
+      <FileDownload key={href} href={href} format={format} />
     </Dialog>}
   </>;
 }

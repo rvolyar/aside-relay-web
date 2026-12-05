@@ -316,6 +316,67 @@ test('the iOS Home Screen app saves an MP4 through the share sheet without leavi
   await expect(page).toHaveURL(new RegExp(`/c/${SESSION_A}$`));
 });
 
+test('PDF links open the current conversation file through its authenticated route', async ({ page, mockAside }) => {
+  const artifactPath = `/api/native/files/sessions/${SESSION_A}/artifacts/artifacts/Guide%20UA.pdf`;
+  const temporaryPath = `/api/sessions/${SESSION_A}/file/tmp/Notes.pdf`;
+  mockAside.messages.get(SESSION_A)?.push({
+    seq: 2, role: 'assistant', ts: Date.now(),
+    blocks: [{ type: 'text', text: '[Download the Ukrainian guide](artifacts/Guide%20UA.pdf) · [Notes](./tmp/Notes.pdf#page=2) · [External PDF](https://example.com/sample.pdf)' }],
+  });
+  let downloads = 0;
+  await page.context().route(`**${artifactPath}`, route => {
+    downloads += 1;
+    return route.fulfill({
+      contentType: 'application/pdf',
+      headers: { 'Content-Disposition': 'attachment; filename="Guide UA.pdf"' },
+      body: '%PDF-1.4 sample',
+    });
+  });
+  await page.goto(`/c/${SESSION_A}`);
+  await expect(page.getByRole('link', { name: 'Notes' })).toHaveAttribute('href', temporaryPath + '#page=2');
+  await expect(page.getByRole('link', { name: 'External PDF' })).toHaveAttribute('href', 'https://example.com/sample.pdf');
+  const guide = page.getByRole('link', { name: 'Download the Ukrainian guide' });
+  await expect(guide).toHaveAttribute('href', artifactPath);
+  await guide.click();
+  await expect.poll(() => downloads).toBe(1);
+  await expect(page).toHaveURL(`/c/${SESSION_A}`);
+});
+
+test('the iPhone Home Screen app saves the actual PDF and stays in the chat', async ({ page, mockAside, isMobile }) => {
+  test.skip(!isMobile, 'iPhone Home Screen sharing');
+  const artifactPath = `/api/native/files/sessions/${SESSION_A}/artifacts/artifacts/Guide%20UA.pdf`;
+  const body = '%PDF-1.4 sample';
+  mockAside.messages.get(SESSION_A)?.push({
+    seq: 2, role: 'assistant', ts: Date.now(),
+    blocks: [{ type: 'text', text: '[Download the Ukrainian guide](artifacts/Guide%20UA.pdf)' }],
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'standalone', { value: true });
+    Object.defineProperty(navigator, 'share', { value: async ({ files }: ShareData) => {
+      const file = files?.[0];
+      document.documentElement.dataset.sharedFile = `${file?.name}:${file?.type}:${await file?.text()}`;
+    } });
+  });
+  let attempts = 0;
+  await page.route(`**${artifactPath}`, route => {
+    if (++attempts === 1) return route.fulfill({ json: { detail: 'not found' } });
+    return route.fulfill({ contentType: 'application/pdf', body });
+  });
+  await page.goto(`/c/${SESSION_A}`);
+  await page.getByRole('link', { name: 'Download the Ukrainian guide' }).tap();
+  const pdf = page.getByRole('dialog', { name: 'Download the Ukrainian guide' });
+  await expect(pdf.getByRole('status')).toHaveText('Could not download the file. Try again.');
+  await expect(page.locator('html')).not.toHaveAttribute('data-shared-file', /.+/);
+  await pdf.getByRole('button', { name: 'Download PDF' }).tap();
+  await pdf.getByRole('button', { name: 'Save PDF' }).tap();
+  await expect(page.locator('html')).toHaveAttribute('data-shared-file', `Guide UA.pdf:application/pdf:${body}`);
+  expect(attempts).toBe(2);
+  expect(page.context().pages()).toHaveLength(1);
+  await pdf.getByRole('button', { name: 'Close' }).tap();
+  await expect(pdf).toBeHidden();
+  await expect(page).toHaveURL(`/c/${SESSION_A}`);
+});
+
 test('overlapping upload batches reserve a shared twelve-file cap', async ({ page }) => {
   let started = 0;
   let release = () => {};
