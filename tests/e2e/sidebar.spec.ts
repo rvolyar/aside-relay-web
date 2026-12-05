@@ -251,12 +251,12 @@ test('failed read and archive mutations roll optimistic state back', async ({ pa
   releaseRead();
   try {
     await expect(page.getByRole('alert')).toContainText("Couldn't update the conversation");
+    await page.getByRole('button', { name: 'Dismiss notification' }).click();
+    await expect(page.getByRole('alert')).toHaveCount(0);
     await options().click();
     await expect(page.getByRole('menuitem', { name: 'Mark as read' })).toBeVisible();
     await page.keyboard.press('Escape');
   } finally { releaseReadRefresh(); }
-  await page.getByRole('button', { name: 'Dismiss notification' }).click();
-  await expect(page.getByRole('alert')).toHaveCount(0);
 
   const releaseArchive = mockAside.holdNextRequest('POST', `/api/native/sessions/${SESSION_B}/archive`, 503);
   await options().click();
@@ -312,6 +312,21 @@ test('success toast preserves the dark theme and layout, then dismisses itself',
   await expect(toast).toHaveCount(0, { timeout: 4_500 });
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', canvas);
   expect(await header.boundingBox()).toEqual(before);
+});
+
+test('clicking away dismisses a toast and activates the underlying control', async ({ page, isMobile }) => {
+  const sidebar = await openConversations(page);
+  await sidebar.getByRole('button', { name: 'Options for Bravo conversation' }).click();
+  await page.getByRole('menuitem', { name: 'Mark as read' }).click();
+  const toast = page.getByRole('status').filter({ hasText: 'Marked as read.' });
+  await expect(toast).toBeVisible();
+
+  const showAll = sidebar.getByRole('button', { name: 'Show all', exact: true });
+  if (isMobile) await showAll.tap();
+  else await showAll.click();
+
+  await expect(toast).toHaveCount(0, { timeout: 1_500 });
+  await expect(sidebar.getByRole('button', { name: 'Show recent', exact: true })).toBeVisible();
 });
 
 test('a conversation can move to Archive and be deleted after confirmation', async ({ page, mockAside }) => {

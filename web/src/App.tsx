@@ -435,6 +435,7 @@ function ConversationLoading() {
 }
 
 function ToastStack({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id: string) => void }) {
+  const stackRef = useRef<HTMLDivElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const shouldReduceMotion = useReducedMotion();
   const visibleToasts = toasts.slice(-TOAST_STACK_LIMIT);
@@ -456,15 +457,30 @@ function ToastStack({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id: st
     onDismiss(id);
   }, [onDismiss]);
   useEffect(() => {
+    if (!toasts.length) return;
     const overflowCount = Math.max(0, toasts.length - TOAST_STACK_LIMIT);
     toasts.slice(0, overflowCount).forEach(toast => dismissNotification(toast.id));
     const timers = toasts.slice(overflowCount).map(toast => {
       const duration = toast.tone === 'error' ? TOAST_ERROR_DURATION : TOAST_DURATION;
       return window.setTimeout(() => dismissNotification(toast.id), Math.max(0, toast.createdAt + duration - Date.now()));
     });
-    return () => timers.forEach(window.clearTimeout);
-  }, [toasts, dismissNotification]);
-  return createPortal(<div data-toast-stack="" onFocusCapture={event => { if (!event.currentTarget.contains(event.relatedTarget) && event.relatedTarget instanceof HTMLElement) returnFocusRef.current = event.relatedTarget; }} {...stylex.props(styles.toasts)}><AnimatePresence initial={false}>{visibleToasts.map((toast, index) => {
+    function dismissOnOutsideClick(event: MouseEvent) {
+      const stack = stackRef.current;
+      if (!stack || event.detail === 0 || event.composedPath().includes(stack)) return;
+      // Toast text lets pointer events pass through, so check the visible cards' bounds.
+      const insideToast = [...stack.querySelectorAll('[data-toast-id]')].some(card => {
+        const { left, right, top, bottom } = card.getBoundingClientRect();
+        return event.clientX >= left && event.clientX <= right && event.clientY >= top && event.clientY <= bottom;
+      });
+      if (!insideToast) toasts.forEach(({ id }) => onDismiss(id));
+    }
+    document.addEventListener('click', dismissOnOutsideClick, true);
+    return () => {
+      timers.forEach(window.clearTimeout);
+      document.removeEventListener('click', dismissOnOutsideClick, true);
+    };
+  }, [toasts, dismissNotification, onDismiss]);
+  return createPortal(<div ref={stackRef} data-toast-stack="" onFocusCapture={event => { if (!event.currentTarget.contains(event.relatedTarget) && event.relatedTarget instanceof HTMLElement) returnFocusRef.current = event.relatedTarget; }} {...stylex.props(styles.toasts)}><AnimatePresence initial={false}>{visibleToasts.map((toast, index) => {
     const depth = visibleToasts.length - index - 1;
     return <motion.div key={toast.id} data-toast-id={toast.id} {...stylex.props(styles.toast)} style={{ zIndex: index + 1 }} initial={shouldReduceMotion ? { opacity: 0 } : TOAST_HIDDEN} animate={{ opacity: 1, y: depth * 8, scale: 1 - depth * .04 }} exit={shouldReduceMotion ? { opacity: 0 } : TOAST_HIDDEN} transition={{ type: 'tween', duration: shouldReduceMotion ? .12 : .28, ease: [0.22, 1, 0.36, 1] }}><span aria-hidden="true" {...stylex.props(styles.toastIcon)}>{toast.tone === 'error' ? <CircleAlert size={18} strokeWidth={ICON_STROKE} /> : <Check size={18} strokeWidth={ICON_STROKE} />}</span><span role={toast.tone === 'error' ? 'alert' : 'status'} {...stylex.props(styles.toastMessage)}>{toast.message}</span><motion.button type="button" {...stylex.props(styles.toastClose)} style={{ pointerEvents: depth ? 'none' : 'auto' }} tabIndex={depth ? -1 : 0} whileTap={{ scale: .86 }} aria-label="Dismiss notification" onClick={() => dismissNotification(toast.id)}><X size={16} /></motion.button></motion.div>;
   })}</AnimatePresence></div>, portalTarget);
