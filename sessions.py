@@ -521,26 +521,14 @@ def _first_user_text(run: dict | None) -> str:
     return parts[0] if parts else ""
 
 
-_status_cache: tuple[float, dict] = (0.0, {})
-
-
-async def session_status(client: httpx.AsyncClient, session_id: str) -> str | None:
-    """데몬이 보는 세션 상태. 브리지가 재기동돼도 살아있는 유일한 권위 소스다.
-
-    브리지의 in-memory `_runs` 는 프로세스가 죽으면 사라지지만 실행 자체는 계속된다
-    (aside exec 은 데몬에 직접 붙고 프로세스 그룹도 분리돼 있다).
-    그래서 '실행 중' 판정은 여기서 가져와야 맞다.
-    """
-    global _status_cache
-    ts, cache = _status_cache
-    if time.time() - ts > 2.0:
-        try:
-            raw = await live_sessions()
-            cache = {s.get("id"): s.get("status") for s in raw}
-            _status_cache = (time.time(), cache)
-        except Exception:
-            pass
-    return cache.get(session_id)
+async def session_status(session_id: str) -> str | None:
+    """Look up the requested session directly, including sessions in the archive."""
+    try:
+        session = await daemon.call("sessions.get", {"accountId": ACCOUNT_ID, "sessionId": session_id})
+    except (httpx.HTTPError, OSError, KeyError, ValueError):
+        return None
+    status = session.get("status") if isinstance(session, dict) else None
+    return status if isinstance(status, str) else None
 
 
 # --------------------------------------------------------------- 목록 (디스크가 권위)
@@ -640,12 +628,11 @@ def _get_index(force: bool = False) -> list[tuple[int, str, int, Path | None]]:
 
 def invalidate_index() -> None:
     """실행 시작/종료처럼 목록이 즉시 바뀌어야 할 때 캐시를 버린다."""
-    global _index_at, _dir_index_at, _status_cache
+    global _index_at, _dir_index_at
     _index_at = 0.0
     _meta.clear()
     _dir_index.clear()
     _dir_index_at = 0.0
-    _status_cache = (0.0, {})
 
 
 def _clean(t: str) -> str:

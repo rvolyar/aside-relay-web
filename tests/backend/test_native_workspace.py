@@ -4,8 +4,19 @@ from tests.backend import support
 import copy
 from collections import deque
 
+import httpx
 from daemon import ACCOUNT_ID
 from fastapi import HTTPException
+
+
+def native_error(status, procedure, message):
+    request = httpx.Request("GET", f"http://127.0.0.1:1/trpc/{procedure}")
+    response = httpx.Response(status, request=request, json={"error": {"message": message}})
+    return httpx.HTTPStatusError(message, request=request, response=response)
+
+
+def missing_procedure(procedure):
+    return native_error(404, procedure, f'No procedure found on path "{procedure}"')
 
 
 class NativeWorkspaceContractTests(support.IsolatedBackendTest):
@@ -289,6 +300,16 @@ class NativeWorkspaceContractTests(support.IsolatedBackendTest):
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(calls, [(procedure, {"accountId": ACCOUNT_ID, **payload}, True)])
 
+    async def test_deleting_an_active_project_explains_the_archive_requirement(self):
+        calls = self.stub({
+            "projects.delete": native_error(400, "projects.delete", "Archive a Project before deleting it."),
+        })
+        async with support.api_client() as client:
+            response = await client.delete("/api/native/workspace/projects/project-one")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["detail"], "Archive this project before deleting it.")
+        self.assertEqual(calls, [("projects.delete", {"accountId": ACCOUNT_ID, "projectId": "project-one"}, True)])
+
     async def test_routine_mutation_contracts_and_revision_guards(self):
         calls = self.stub()
         async with support.api_client() as client:
@@ -304,7 +325,7 @@ class NativeWorkspaceContractTests(support.IsolatedBackendTest):
                 "prompt": "Check status",
                 "rrule": "FREQ=DAILY",
                 "environment": "device",
-                "attachment": {"type": "standalone"},
+                "type": "standalone",
                 "sessionConfig": {
                     "model": self.settings["defaultModel"],
                     "permissionMode": "default",
@@ -351,6 +372,44 @@ class NativeWorkspaceContractTests(support.IsolatedBackendTest):
         self.assertEqual(calls, [(
             "routines.runNow", {"accountId": ACCOUNT_ID, "routineId": "routine-one"}, True,
         )])
+
+    async def test_routine_creation_preserves_legacy_child_attachment_and_session_settings(self):
+        calls = self.stub()
+        config = {
+            "model": {"provider": "aside", "modelId": "normal", "thinkingLevel": "medium", "speed": "standard"},
+            "permissionMode": "guard",
+            "notificationsEnabled": False,
+        }
+        async with support.api_client() as client:
+            response = await client.post("/api/native/workspace/routines", json={
+                "name": "Scheduled follow-up", "prompt": "Check the draft.", "rrule": "FREQ=WEEKLY",
+                "environment": "device", "status": "paused", "projectId": "project-one",
+                "attachment": {"type": "child", "parentSessionId": support.SESSION_ID},
+                "sessionConfig": config,
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(calls[-1], ("routines.create", {
+            "accountId": ACCOUNT_ID, "name": "Scheduled follow-up", "prompt": "Check the draft.",
+            "rrule": "FREQ=WEEKLY", "environment": "device", "status": "paused", "projectId": "project-one",
+            "type": "child", "parentSessionId": support.SESSION_ID, "sessionConfig": config,
+        }, True))
+
+    async def test_routine_limit_is_reported_as_a_conflict(self):
+        message = "Free plan can run up to 3 active routines. Pause a routine or upgrade."
+        self.stub({
+            "routines.create": native_error(500, "routines.create", message),
+            "routines.update": native_error(500, "routines.update", message),
+        })
+        async with support.api_client() as client:
+            created = await client.post("/api/native/workspace/routines", json={
+                "name": "Schedule test", "prompt": "Check status", "rrule": "FREQ=DAILY",
+            })
+            resumed = await client.post("/api/native/workspace/routines/routine-one/resume")
+        self.assertEqual([created.status_code, resumed.status_code], [409, 409])
+        self.assertEqual(created.json(), {
+            "detail": "Aside allows 3 active routines on the Free plan. Pause a routine to continue.",
+        })
+        self.assertEqual(resumed.json(), created.json())
 
     async def test_memory_context_and_tool_permission_mutations_merge_current_settings(self):
         cases = [
@@ -450,12 +509,20 @@ class NativeWorkspaceContractTests(support.IsolatedBackendTest):
             ),
         ]
         for method, path, body, procedure, payload in simple_cases:
-            with self.subTest(path=path, body=body):
-                calls = self.stub()
-                async with support.api_client() as client:
-                    response = await client.request(method, path, json=body)
-                self.assertEqual(response.status_code, 200, response.text)
-                self.assertEqual(calls, [(procedure, {"accountId": ACCOUNT_ID, **payload}, True)])
+            for relocated in (False, True):
+                with self.subTest(path=path, body=body, relocated=relocated):
+                    calls = self.stub({procedure: missing_procedure(procedure)} if relocated else None)
+                    async with support.api_client() as client:
+                        response = await client.request(method, path, json=body)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    expected = [(procedure, {"accountId": ACCOUNT_ID, **payload}, True)]
+                    if relocated:
+                        expected.append((
+                            procedure.replace("projects.", "agents."),
+                            {"accountId": ACCOUNT_ID, **payload, "agentId": None},
+                            True,
+                        ))
+                    self.assertEqual(calls, expected)
 
         calls = self.stub()
         full = {
@@ -482,6 +549,51 @@ class NativeWorkspaceContractTests(support.IsolatedBackendTest):
                 **full,
             }, True),
         ])
+
+    async def test_aside_2_skills_reads_preserve_account_and_project_scopes(self):
+        listing = "projects.listSkillsForSettings"
+        read = "projects.readSkillFile"
+        calls = self.stub({
+            listing: missing_procedure(listing),
+            read: missing_procedure(read),
+            "agents.listSkillsForSettings": [self.skill],
+            "agents.readSkillFile": {"content": "Use the source.", "metadata": {}},
+        })
+        async with support.api_client() as client:
+            workspace = await client.get("/api/native/workspace")
+            catalog = await client.get("/api/native/workspace/skills/catalog")
+            detail = await client.get("/api/native/workspace/skills/personal/sample?project_id=project-one")
+
+        self.assertEqual([workspace.status_code, catalog.status_code, detail.status_code], [200, 200, 200])
+        capabilities = workspace.json()["capabilities"]
+        self.assertTrue(all(capabilities[key] for key in ("skills", "skillCatalog", "skillCustomization")))
+        self.assertEqual(catalog.json()["groups"]["personal"], [self.skill])
+        self.assertEqual(detail.json()["body"], "Use the source.")
+        self.assertEqual([call for call in calls if call[0].startswith("agents.")], [
+            ("agents.listSkillsForSettings", {"accountId": ACCOUNT_ID, "agentId": None, "projectId": None}, False),
+            ("agents.listSkillsForSettings", {"accountId": ACCOUNT_ID, "agentId": None, "projectId": None}, False),
+            ("agents.listSkillsForSettings", {"accountId": ACCOUNT_ID, "agentId": None, "projectId": "project-one"}, False),
+            ("agents.readSkillFile", {
+                "accountId": ACCOUNT_ID, "agentId": None, "projectId": "project-one",
+                "skillPath": "personal/sample/SKILL.md",
+            }, False),
+        ])
+
+    async def test_skill_mutation_does_not_fallback_after_other_failures(self):
+        procedure = "projects.createSkill"
+        for error, status in (
+            (native_error(404, procedure, "Project not found"), 404),
+            (native_error(500, procedure, f'No procedure found on path "{procedure}"'), 501),
+            (TimeoutError("native outcome unknown"), 503),
+        ):
+            with self.subTest(status=status):
+                calls = self.stub({procedure: error})
+                async with support.api_client() as client:
+                    response = await client.post("/api/native/workspace/skills", json={
+                        "name": "example", "description": "Example", "body": "Procedure test",
+                    })
+                self.assertEqual(response.status_code, status)
+                self.assertEqual([call[0] for call in calls], [procedure])
 
     async def test_connection_provider_and_account_mutation_contracts_with_redaction(self):
         calls = self.stub({

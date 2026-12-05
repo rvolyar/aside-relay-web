@@ -252,7 +252,7 @@ async def _resolve_suspension(session: dict, payload: dict):
         raise HTTPException(409, "This conversation is not waiting for a response.")
     kind = suspension.get("kind")
     response = payload["response"]
-    if kind == "approval":
+    if kind in ("approval", "permission-approval"):
         if not set(response).issubset({"verdict", "always"}) or response.get("verdict") not in ("allow", "deny"):
             raise HTTPException(400, "Invalid approval response.")
         if "always" in response and not isinstance(response["always"], bool):
@@ -297,6 +297,9 @@ async def _resolve_suspension(session: dict, payload: dict):
         "toolCallId": tool_call_id,
         "response": response,
     }
+    request_id = suspension.get("requestId")
+    if isinstance(request_id, str) and request_id:
+        value["requestId"] = request_id
     if kind != "ask-user-question":
         suspension_id = suspension.get("id")
         if not isinstance(suspension_id, str) or not suspension_id:

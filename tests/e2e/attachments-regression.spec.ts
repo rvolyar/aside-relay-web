@@ -91,9 +91,12 @@ test('sidebar shows ten recent conversations when no preference is stored', asyn
 
   await page.goto(`/c/${SESSION_A}`);
   const openConversations = page.getByRole('button', { name: 'Open conversations' });
-  if (await openConversations.isVisible()) await openConversations.click();
   const conversations = page.getByRole('complementary', { name: 'Conversations' });
-  await conversations.locator('[data-virtuoso-scroller]').evaluate(element => element.scrollTo(0, element.scrollHeight));
+  if (await openConversations.isVisible()) {
+    await openConversations.click();
+  } else {
+    await conversations.locator('[data-virtuoso-scroller]').evaluate(element => element.scrollTo(0, element.scrollHeight));
+  }
   await expect(conversations.getByRole('button', { name: 'Recent regression 6', exact: true })).toBeVisible();
   await expect(conversations.getByRole('button', { name: 'Recent regression 7', exact: true })).toHaveCount(0);
   await expect(conversations.getByRole('button', { name: 'Show all', exact: true })).toBeVisible();

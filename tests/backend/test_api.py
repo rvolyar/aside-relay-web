@@ -70,7 +70,7 @@ class ApiTests(support.IsolatedBackendTest):
                       "availableThinkingLevels": ["low", "high"], "supportsFastMode": True}]
         expected_items = [{"provider": "openai-codex", "id": "synthetic", "name": "Synthetic",
                            "thinkingLevels": ["low", "high"], "supportsFastMode": True}]
-        for native_speed, fast_mode in (({"speed": "fast"}, True), ({"speed": "default"}, False),
+        for native_speed, fast_mode in (({"speed": "fast"}, True), ({"speed": "standard"}, False),
                                         ({"fastMode": True}, True), ({}, False)):
             native_model = {**current, **native_speed}
             with self.subTest(native_speed=native_speed):
@@ -87,7 +87,7 @@ class ApiTests(support.IsolatedBackendTest):
     async def test_model_update_preserves_fast_only_for_a_supported_model(self):
         selection = {"provider": "openai-codex", "modelId": "synthetic", "thinkingLevel": "high"}
         previous = {"provider": "openai-codex", "modelId": "previous", "thinkingLevel": "low"}
-        for speed_key, fast, default in (("speed", "fast", "default"), ("fastMode", True, False)):
+        for speed_key, fast, default in (("speed", "fast", "standard"), ("fastMode", True, False)):
             for supports_fast in (True, False):
                 native_model = {**selection, speed_key: fast if supports_fast else default}
                 available = [{"provider": "openai-codex", "id": "synthetic",
@@ -216,6 +216,28 @@ class ApiTests(support.IsolatedBackendTest):
                         response = await client.delete(path)
                         self.assertEqual(response.status_code, status)
                         self.assertNotIn('private daemon log', response.text)
+
+    async def test_queue_accepts_an_archived_chat_omitted_from_the_cli_list(self):
+        self.native_call.side_effect = None
+        self.native_call.return_value = {"status": "idle", "archivedAt": 1796420000}
+        queue = followups.FollowupQueue(
+            self.root / "followups.json", server._queue_is_running, AsyncMock(), AsyncMock(),
+            server.native_followups,
+        )
+        message_id = str(uuid.uuid4())
+        with patch("server.sessions.session_dir", return_value=self.root), \
+                patch("server.sessions.live_sessions", new=AsyncMock(return_value=[])) as cli_list, \
+                patch.object(server, "followup_queue", queue):
+            async with support.api_client() as client:
+                response = await client.post(f"/api/sessions/{support.SESSION_ID}/followups",
+                                             json={"id": message_id, "prompt": "Archived follow-up"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item["id"] for item in response.json()["items"]], [message_id])
+        cli_list.assert_not_awaited()
+        self.native_call.assert_awaited_once_with(
+            "sessions.get", {"accountId": server.ACCOUNT_ID, "sessionId": support.SESSION_ID},
+        )
 
     async def test_run_receipt_recovers_disconnect_without_exposing_internal_timestamps(self):
         request_id = str(uuid.uuid4())

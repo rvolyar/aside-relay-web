@@ -27,7 +27,7 @@ def model_uses_fast_speed(model: dict) -> bool:
 
 def model_speed_fields(current: dict, *, fast: bool) -> dict:
     if "speed" in current:
-        return {"speed": "fast" if fast else "default"}
+        return {"speed": "fast" if fast else "standard"}
     return {"fastMode": fast}
 
 

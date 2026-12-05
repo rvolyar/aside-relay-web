@@ -45,6 +45,26 @@ test('failed section loads expose retry and recover the selected section', async
   await expect(workspace.getByRole('article').filter({ hasText: PROJECT.name })).toBeVisible();
 });
 
+test('the routine limit explains why a paused routine cannot resume', async ({ page, mockAside }) => {
+  mockAside.allowedConsoleErrors.push(/409/);
+  const routine = { id: 'routine-contract', name: 'Paused fixture', prompt: 'Check status', status: 'paused' };
+  const path = `${WORKSPACE_PATH}/routines`;
+  const detail = 'Aside allows 3 active routines on the Free plan. Pause a routine to continue.';
+  await page.route(`**${WORKSPACE_PATH}`, route => route.fulfill({ json: {
+    available: true,
+    capabilities: { routines: true },
+    sections: { routines: [routine] },
+  } }));
+  await page.route(`**${path}`, route => route.fulfill({ json: [routine] }));
+  await page.route(`**${path}/${routine.id}/resume`, route =>
+    route.fulfill({ status: 409, json: { detail } }));
+  const workspace = await openWorkspace(page);
+  await workspace.getByRole('button', { name: /^Routines/ }).click();
+  await workspace.getByRole('button', { name: 'Resume', exact: true }).click();
+  await expect(page.getByText(detail, { exact: true })).toBeVisible();
+  await expect(workspace.getByRole('button', { name: 'Resume', exact: true })).toBeEnabled();
+});
+
 test('failed project instruction reads keep the editor closed and can be retried', async ({ page, mockAside }) => {
   mockAside.allowedConsoleErrors.push(/503/);
   await installWorkspace(page);
@@ -60,6 +80,39 @@ test('failed project instruction reads keep the editor closed and can be retried
   shouldFail = false;
   await workspace.getByRole('button', { name: 'Instructions', exact: true }).click();
   await expect(page.getByRole('dialog', { name: `${PROJECT.name} instructions` }).getByLabel('Instructions')).toHaveValue('Keep the instructions.');
+});
+
+test('an active project has to be archived before its Delete action appears', async ({ page }) => {
+  await installWorkspace(page);
+  let archived = false;
+  let deleted = false;
+  await page.route(`**${PROJECT_PATH}`, route => route.fulfill({ json: deleted ? [] : [
+    { ...PROJECT, archivedAt: archived ? 1_700_000_000_000 : null },
+  ] }));
+  await page.route(`**${PROJECT_PATH}/${PROJECT.id}/archive`, route => {
+    expect(route.request().method()).toBe('POST');
+    archived = true;
+    return route.fulfill({ json: { archived: true } });
+  });
+  await page.route(`**${PROJECT_PATH}/${PROJECT.id}`, route => {
+    expect(route.request().method()).toBe('DELETE');
+    expect(archived).toBe(true);
+    deleted = true;
+    return route.fulfill({ json: { deleted: true } });
+  });
+  const workspace = await openWorkspace(page);
+  await workspace.getByRole('button', { name: /^Projects/ }).click();
+  const project = workspace.getByRole('article').filter({ hasText: PROJECT.name });
+  const archive = project.getByRole('button', { name: 'Archive', exact: true });
+  await expect(archive).toBeVisible();
+  await expect(project.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+  await archive.click();
+  await expect(project.getByText('Archived', { exact: true })).toBeVisible();
+  await expect(archive).toHaveCount(0);
+  await project.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Delete project?' }).getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(project).toHaveCount(0);
+  expect(deleted).toBe(true);
 });
 
 test('artifact previews use their path without unused MIME or preview URL fields', async ({ page }) => {

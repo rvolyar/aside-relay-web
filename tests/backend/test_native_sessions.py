@@ -341,6 +341,7 @@ class NativeSessionContractTests(support.IsolatedBackendTest):
                         "kind": kind,
                         "toolCallId": "tool-1",
                         "request": request,
+                        **({"requestId": "native-request-1"} if kind == "ask-user-question" else {}),
                     },
                 }
                 calls = self.stub({"sessions.get": session, "sessions.resolveSuspension": {"status": "running"}})
@@ -354,6 +355,7 @@ class NativeSessionContractTests(support.IsolatedBackendTest):
                 self.assertEqual(payload["response"], expected_response)
                 self.assertEqual("suspensionId" in payload, has_suspension_id)
                 self.assertEqual(payload["toolCallId"], "tool-1")
+                self.assertEqual(payload.get("requestId"), "native-request-1" if kind == "ask-user-question" else None)
 
     async def test_cancel_question_interrupts_and_invalid_state_does_not_mutate(self):
         waiting = {

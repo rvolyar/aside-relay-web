@@ -1,5 +1,6 @@
 export const BROWSER_CONNECTION_MESSAGE = 'Connect the Aside browser on your Mac, then try again.';
 export const GENERIC_ERROR_MESSAGE = 'Something went wrong. Please try again.';
+export const ROUTINE_LIMIT_MESSAGE = 'Aside allows 3 active routines on the Free plan. Pause a routine to continue.';
 const RUNNING_MESSAGE = 'This conversation is already running.';
 const CONNECTION_MESSAGE = 'Check your connection and try again.';
 
@@ -24,6 +25,7 @@ const SAFE_ERROR_MESSAGES = [
   'Delivery was interrupted. Review the message and resume the queue.',
   'The response could not start. Please try again.',
   'The response ended with an error. Please try again.',
+  ROUTINE_LIMIT_MESSAGE,
   RUNNING_MESSAGE,
   CONNECTION_MESSAGE,
   ...Object.values(STATUS_MESSAGES),

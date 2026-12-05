@@ -598,7 +598,7 @@ async def _is_running(session_id: str) -> bool:
     run = runner.get_run(session_id)
     if run and run.running:
         return True
-    return (await sessions.session_status(_http, session_id)) == "running"
+    return (await sessions.session_status(session_id)) == "running"
 
 
 @app.get("/api/sessions/{session_id}/status", dependencies=[Auth])
@@ -719,7 +719,7 @@ async def api_followup_create(session_id: str, payload: dict):
 @app.post("/api/sessions/{session_id}/followups/resume", dependencies=[Auth])
 async def api_followup_resume(session_id: str):
     _require_session(session_id)
-    if await sessions.session_status(_http, session_id) == "interrupted" and await native_followups.list(session_id):
+    if await sessions.session_status(session_id) == "interrupted" and await native_followups.list(session_id):
         run = await runner.resume_queue(session_id)
         hub.ensure_stream(run)
         asyncio.create_task(hub.watch_run(run))
@@ -1209,7 +1209,7 @@ async def _queue_is_running(session_id: str) -> bool:
     run = runner.get_run(session_id)
     if run and run.running:
         return True
-    status = await sessions.session_status(_http, session_id)
+    status = await sessions.session_status(session_id)
     if status is None:
         raise RuntimeError("Aside session status is unavailable")
     return status == "running"

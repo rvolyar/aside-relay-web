@@ -130,7 +130,7 @@ class RunnerTests(support.IsolatedBackendTest):
         self.assertEqual(selected, current)
 
         selected = await runner._native_model(model="aside/instant", effort="off", speed="fast", provider=None)
-        self.assertEqual(selected, {"provider": "aside", "modelId": "instant", "thinkingLevel": "off", "speed": "default"})
+        self.assertEqual(selected, {"provider": "aside", "modelId": "instant", "thinkingLevel": "off", "speed": "standard"})
 
     async def test_browser_binding_reopens_once_then_retries(self):
         binding = {"accountId": 0, "profileId": "Profile 0"}

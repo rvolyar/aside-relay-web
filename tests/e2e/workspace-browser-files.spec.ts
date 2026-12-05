@@ -14,19 +14,21 @@ test('subagent approval omits always-allow and resolves optimistically', async (
   expect(mockAside.calls.some(call => call.path.endsWith('/command') && Reflect.get(call.body as object, 'command') === 'resolve-suspension' && Reflect.get(Reflect.get(call.body as object, 'response') as object, 'always') === false)).toBe(true);
 });
 
-test('computer access stays pending until it is answered in Aside', async ({ page, mockAside }) => {
+for (const scope of ['computer', 'network'] as const) {
+test(`native ${scope} access stays pending until it is answered in Aside`, async ({ page, mockAside }) => {
   mockAside.workspace = {
     status: 'suspended', summary: 'Waiting for permission.', agents: [], todos: [], outputs: [],
     suspension: {
       id: 'computer-approval-1', kind: 'approval', toolCallId: 'tool-computer-1',
-      request: { scope: { type: 'computer', actions: ['read'] } },
+      ...(scope === 'network' ? { requestId: 'native-request-1' } : {}),
+      request: { scope: { type: scope, actions: ['read'] } },
     },
   };
   await page.goto(`/c/${SESSION_A}`);
   const approval = page.getByRole('button', { name: 'Approval needed Review' });
   await approval.click();
   const dialog = page.getByRole('dialog', { name: 'Approval needed' });
-  await expect(dialog.getByText('Access this computer')).toBeVisible();
+  if (scope === 'computer') await expect(dialog.getByText('Access this computer')).toBeVisible();
   await expect(dialog.getByText(/Review this request in Aside on your Mac/)).toBeVisible();
   await expect(dialog.getByRole('button', { name: /^(Allow|Deny)$/ })).toHaveCount(0);
   await expect(dialog.getByRole('checkbox')).toHaveCount(0);
@@ -38,6 +40,7 @@ test('computer access stays pending until it is answered in Aside', async ({ pag
   await expect(page.getByRole('button', { name: 'Details', exact: true })).toBeVisible();
   expect(mockAside.calls.filter(call => call.path.endsWith('/command'))).toHaveLength(0);
 });
+}
 
 test('an ordinary browser approval can still be denied once', async ({ page, mockAside }) => {
   mockAside.workspace = {

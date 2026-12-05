@@ -264,6 +264,10 @@ function SuspensionPanel({ suspension, answers, customAnswers, customAnswer, isA
   onResolve: (response: Record<string, unknown>) => void;
   onCancelQuestion: () => void;
 }) {
+  if (suspension.requiresHost) return <>
+    {suspension.message && <DialogDescription>{suspension.message}</DialogDescription>}
+    <DialogDescription>Review this request in Aside on your Mac or through Aside’s Remote Control. The task stays paused until you respond there.</DialogDescription>
+  </>;
   if (suspension.kind === 'action-confirmation') return <>
     {suspension.message && <DialogDescription>{suspension.message}</DialogDescription>}
     <label {...stylex.props(styles.label)}>Custom answer<textarea rows={3} maxLength={10_000} value={customAnswer} onChange={event => onCustomAnswer(event.currentTarget.value)} {...stylex.props(styles.textarea)} /></label>
@@ -271,12 +275,10 @@ function SuspensionPanel({ suspension, answers, customAnswers, customAnswer, isA
   </>;
   if (suspension.kind === 'approval') return <>
     {suspension.message && <DialogDescription>{suspension.message}</DialogDescription>}
-    {suspension.requiresHost ? <DialogDescription>Review this request in Aside on your Mac or through Aside’s Remote Control. The task stays paused until you respond there.</DialogDescription> : <>
-      {suspension.canAlwaysAllow
-        ? <label {...stylex.props(styles.checkbox)}><input type="checkbox" checked={isAlwaysAllowed} onChange={event => onAlwaysAllowed(event.currentTarget.checked)} />Remember this decision for this permission</label>
-        : <p {...stylex.props(styles.approvalScope)}>Your decision applies to this request only.</p>}
-      <DialogActions><Button disabled={isResolving} onClick={() => void onResolve({ verdict: 'deny', always: suspension.canAlwaysAllow && isAlwaysAllowed })}>Deny</Button><Button disabled={isResolving} variant="primary" onClick={() => void onResolve({ verdict: 'allow', always: suspension.canAlwaysAllow && isAlwaysAllowed })}>Allow</Button></DialogActions>
-    </>}
+    {suspension.canAlwaysAllow
+      ? <label {...stylex.props(styles.checkbox)}><input type="checkbox" checked={isAlwaysAllowed} onChange={event => onAlwaysAllowed(event.currentTarget.checked)} />Remember this decision for this permission</label>
+      : <p {...stylex.props(styles.approvalScope)}>Your decision applies to this request only.</p>}
+    <DialogActions><Button disabled={isResolving} onClick={() => void onResolve({ verdict: 'deny', always: suspension.canAlwaysAllow && isAlwaysAllowed })}>Deny</Button><Button disabled={isResolving} variant="primary" onClick={() => void onResolve({ verdict: 'allow', always: suspension.canAlwaysAllow && isAlwaysAllowed })}>Allow</Button></DialogActions>
   </>;
   const isReady = suspension.questions.every(question => (answers[question.id]?.length ?? 0) > 0 || !!customAnswers[question.id]?.trim());
   return <form onSubmit={event => { event.preventDefault(); void onResolve({ answers: suspension.questions.map(question => ({ header: question.title, answer: customAnswers[question.id]?.trim() ? `custom: ${customAnswers[question.id].trim()}` : (answers[question.id] ?? []).join(', ') })) }); }}>
@@ -296,7 +298,9 @@ function Status({ status }: { status: WorkspaceAgent['status'] }) {
 function parseWorkspaceState(value: unknown, sessionId: string): SessionWorkspaceState {
   if (!isRecord(value)) throw new Error('Invalid workspace response');
   const session = isRecord(value.session) ? value.session : value;
-  const suspension = parseSuspension(isRecord(value.suspension) ? value.suspension : isRecord(session.suspension) ? session.suspension : undefined);
+  const computerUse = isRecord(session.toolState) && isRecord(session.toolState.computerUse) ? session.toolState.computerUse : undefined;
+  const nativeToolCallId = isRecord(computerUse?.nonReplayable) ? getText(computerUse.nonReplayable.toolCallId) : undefined;
+  const suspension = parseSuspension(isRecord(value.suspension) ? value.suspension : isRecord(session.suspension) ? session.suspension : undefined, nativeToolCallId);
   const children = Array.isArray(value.children) ? value.children : [];
   const subagents = Array.isArray(value.subagents) ? value.subagents : [];
   return {
@@ -310,7 +314,7 @@ function parseWorkspaceState(value: unknown, sessionId: string): SessionWorkspac
   };
 }
 
-function parseSuspension(value: Record<string, unknown> | undefined): WorkspaceSuspension | undefined {
+function parseSuspension(value: Record<string, unknown> | undefined, nativeToolCallId?: string): WorkspaceSuspension | undefined {
   if (!value || typeof value.kind !== 'string') return;
   const kind = value.kind === 'action-confirmation' || value.kind === 'ask-user-question' ? value.kind : value.kind === 'approval' || value.kind === 'permission-approval' ? 'approval' : undefined;
   if (!kind) return;
@@ -326,7 +330,7 @@ function parseSuspension(value: Record<string, unknown> | undefined): WorkspaceS
     message: getText(value.message, request?.message, request?.description) ?? (kind === 'approval' ? describeApproval(scope) : undefined),
     questions,
     canAlwaysAllow: !(typeof source?.taskId === 'string' && source.taskId.length > 0),
-    requiresHost: kind === 'approval' && scope?.type === 'computer',
+    requiresHost: !!getText(value.requestId) || (!!nativeToolCallId && nativeToolCallId === value.toolCallId) || (kind === 'approval' && scope?.type === 'computer'),
   };
 }
 

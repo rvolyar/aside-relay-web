@@ -8,6 +8,7 @@ import { Dialog, DialogActions, DialogDescription } from './Dialog';
 import { DEFAULT_RECENT_CHAT_LIMIT, ICON_STROKE, styles as ui } from './ui';
 import { tokens } from './tokens.stylex';
 import { isRecord } from './responses';
+import { ROUTINE_LIMIT_MESSAGE } from './errors';
 
 export type WorkspaceSection = 'projects' | 'routines' | 'memories' | 'contextAwareness' | 'skills' | 'connections' | 'providers' | 'account' | 'preferences';
 
@@ -173,7 +174,8 @@ export function Workspace({ chat, notify, onClose, onOpenSession, onNewProjectCh
         notify('Preferences were not saved. Your draft is still here.', 'error');
         return false;
       }
-      notify('The change could not be saved.', 'error');
+      notify(reason instanceof Error && reason.message === ROUTINE_LIMIT_MESSAGE
+        ? ROUTINE_LIMIT_MESSAGE : 'The change could not be saved.', 'error');
       return false;
     } finally {
       setMutating(false);
@@ -329,7 +331,23 @@ function Projects({
               Open chat
             </Button>
           ) : undefined}
-          {!isArchived ? (
+          {isArchived ? (
+            <Button
+              size="compact"
+              variant="danger"
+              disabled={isMutating}
+              onClick={() =>
+                openForm(
+                  confirmForm('Delete project?', 'The project entry will be removed.', () =>
+                    mutate({ path: `/projects/${encodeURIComponent(id)}`, method: 'DELETE', success: 'Project deleted.' })
+                  )
+                )
+              }
+            >
+              <Trash2 size={15} />
+              Delete
+            </Button>
+          ) : (
             <Button
               size="compact"
               disabled={isMutating}
@@ -340,22 +358,7 @@ function Projects({
               <Archive size={15} />
               Archive
             </Button>
-          ) : undefined}
-          <Button
-            size="compact"
-            variant="danger"
-            disabled={isMutating}
-            onClick={() =>
-              openForm(
-                confirmForm('Delete project?', 'The project entry will be removed.', () =>
-                  mutate({ path: `/projects/${encodeURIComponent(id)}`, method: 'DELETE', success: 'Project deleted.' })
-                )
-              )
-            }
-          >
-            <Trash2 size={15} />
-            Delete
-          </Button>
+          )}
         </CardActions>
       </ResourceCard>
     );
