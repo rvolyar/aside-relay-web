@@ -1,10 +1,4 @@
-"""Session reads: authenticated Aside CLI status and messages.jsonl tracking.
-
-두 소스를 쓴다:
-  1) aside session list — the CLI handles daemon authentication for live status.
-  2) ~/.aside/u/0/sessions/<날짜>_<id>/messages.jsonl — 실시간으로 쌓이는 대화 원본.
-     `aside exec` 는 중간 과정을 stdout 에 안 뱉는다. 스트리밍의 유일한 소스가 이 파일이다.
-"""
+"""Authenticated session metadata and local transcript reads for Aside 1.x and 2.x."""
 from __future__ import annotations
 
 import asyncio
@@ -22,6 +16,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+import bayside
 import config
 import uploads
 from daemon import ACCOUNT_ID, daemon
@@ -266,13 +261,17 @@ def normalize(line_obj: dict, seq: int) -> dict | None:
 
 
 def read_messages(session_id: str, *, tail: int | None = None, before: int | None = None) -> tuple[list[dict], int]:
-    """(정규화된 메시지 목록, 파일 바이트 오프셋) 반환."""
+    """Return normalized messages and the cursor for following the transcript."""
     d = session_dir(session_id)
     if not d:
         return [], 0
     f = d / "messages.jsonl"
     if not f.exists():
-        return [], 0
+        result = bayside.read_messages(config.ASIDE_USER_DIR / "bayside.sqlite", session_id, tail=tail, before=before)
+        if result is None:
+            return [], 0
+        rows, cursor = result
+        return [message for seq, row in rows if (message := normalize(row, seq)) is not None], cursor
     try:
         data = f.read_bytes()
     except OSError:
@@ -310,7 +309,7 @@ def read_messages(session_id: str, *, tail: int | None = None, before: int | Non
 
 async def tail_messages(session_id: str, start_offset: int = 0,
                         start_seq: int = 0) -> AsyncIterator[dict]:
-    """messages.jsonl 에 새로 붙는 줄을 정규화해서 흘려보낸다."""
+    """Follow the current transcript format without mutating Aside storage."""
     d = session_dir(session_id)
     deadline = time.time() + 30
     while d is None and time.time() < deadline:
@@ -319,6 +318,19 @@ async def tail_messages(session_id: str, start_offset: int = 0,
     if d is None:
         return
     f = d / "messages.jsonl"
+    database = config.ASIDE_USER_DIR / "bayside.sqlite"
+    if database.is_file() and not f.exists():
+        cursor = max(start_offset, start_seq)
+        while not f.exists():
+            result = await asyncio.to_thread(bayside.read_messages, database, session_id, from_seq=cursor)
+            if result is not None:
+                rows, next_cursor = result
+                for seq, row in rows:
+                    if message := normalize(row, seq):
+                        yield message
+                cursor = max(cursor, next_cursor)
+            await asyncio.sleep(config.JSONL_POLL_SEC)
+
     offset, seq, buf = start_offset, start_seq, b""
     while True:
         try:

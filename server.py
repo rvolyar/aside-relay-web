@@ -1555,8 +1555,9 @@ async def _handle_ws(ws: WebSocket, msg: dict) -> None:
         # 데몬이 퍼지한 세션이면(재시작으로 잊음) 레지스트리 행을 재삽입해 되살린다.
         try:
             await asyncio.to_thread(daemondb.ensure_alive, sid)
-            _msgs, offset = sessions.read_messages(sid)
-            await hub.subscribe(ws, sid, len(_msgs), offset)
+            messages, offset = await asyncio.to_thread(sessions.read_messages, sid)
+            next_seq = messages[-1]["seq"] + 1 if messages else 0
+            await hub.subscribe(ws, sid, next_seq, offset)
             run = await runner.continue_run(sid, prompt)
         except Exception as exc:
             log.exception("websocket conversation continue failed session=%s", sid)

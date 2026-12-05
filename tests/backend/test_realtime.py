@@ -125,6 +125,22 @@ class RealtimeWebSocketTests(support.IsolatedBackendTest):
         start.assert_awaited_once()
         subscribe.assert_awaited_once()
 
+    async def test_continue_uses_the_last_message_sequence_when_history_has_gaps(self):
+        socket = FakeSocket()
+        run = SimpleNamespace(session_id=SESSION_ID, stream_id="run-1", error=None)
+        subscribe = AsyncMock()
+        with patch("server._require_session"), patch("server.daemondb.ensure_alive"), \
+                patch("server.runner.get_run", return_value=None), \
+                patch("server.runner.continue_run", new=AsyncMock(return_value=run)), \
+                patch("server.sessions.read_messages", return_value=([{"seq": 2}, {"seq": 9}], 12)), \
+                patch.object(server.hub, "subscribe", subscribe), \
+                patch.object(server.hub, "ensure_stream"), \
+                patch.object(server.hub, "watch_run", new=AsyncMock()):
+            await server._handle_ws(socket, {"op": "continue", "sessionId": SESSION_ID, "prompt": "Hello"})
+
+        subscribe.assert_awaited_once_with(socket, SESSION_ID, 10, 12)
+        self.assertEqual(socket.payloads[-1]["op"], "run.started")
+
     async def test_invalid_websocket_start_options_never_launch_and_connection_stays_open(self):
         start = AsyncMock()
         with patch("server.runner.start_run", new=start):
