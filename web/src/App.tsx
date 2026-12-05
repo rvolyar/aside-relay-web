@@ -14,6 +14,7 @@ import { tokens } from './tokens.stylex';
 import { Sidebar, useSidebarMetadata } from './Sidebar';
 import { Composer } from './Composer';
 import { Button } from './Button';
+import { HAPTICS_STORAGE_KEY, HapticsContext, loadHapticsPreference } from './haptics';
 import { Dialog, DialogActions, DialogDescription } from './Dialog';
 import { BrowserLive } from './BrowserLive';
 import { Settings } from './Settings';
@@ -44,7 +45,6 @@ const DRAWER_ONSCREEN = 'translate3d(0%, 0, 0)';
 const HORIZONTAL_GESTURE_RATIO = 1.25;
 const MOBILE_LAYOUT_QUERY = '(max-width: 820px)';
 const DRAFTS_STORAGE_KEY = 'asideRelayDrafts';
-const SEND_HAPTICS_STORAGE_KEY = 'asideRelaySendHaptics';
 const INCOGNITO_DRAFT_PREFIX = ':incognito:';
 type Panel = 'settings' | 'browser' | 'workspace' | 'files';
 const panelsByPath: Record<string, Panel | undefined> = { '/settings': 'settings', '/tabs': 'browser', '/workspace': 'workspace', '/files': 'files' };
@@ -60,13 +60,6 @@ function loadDrafts(): Record<string, string> {
     }
   } catch { /* Drafts still work in memory when storage is unavailable. */ }
   return {};
-}
-
-function loadSendHaptics(): boolean | undefined {
-  const isIPhone = navigator.platform === 'iPhone' || /\biPhone\b/.test(navigator.userAgent);
-  if (!isIPhone || !('switch' in HTMLInputElement.prototype)) return undefined;
-  try { return localStorage.getItem(SEND_HAPTICS_STORAGE_KEY) === 'on'; }
-  catch { return false; }
 }
 
 export function App() {
@@ -89,7 +82,7 @@ export function App() {
   const [themeMode, setThemeMode] = useState(loadThemeMode);
   const [appearance, setAppearance] = useState(loadAppearance);
   const [textSize, setTextSize] = useState(loadTextSize);
-  const [sendHaptics, setSendHaptics] = useState(loadSendHaptics);
+  const [haptics, setHaptics] = useState(loadHapticsPreference);
   const [announcement, setAnnouncement] = useState('');
   const announcedRunRef = useRef({ sessionId: chat.sessionId, isRunning: false });
   const [isDrawer, setDrawer] = useState(false);
@@ -210,7 +203,7 @@ export function App() {
       if (event.touches.length !== 1 || !(target instanceof Element) || !isMobileLayout) return;
       const touch = event.touches[0];
       if (!isIOSHomeScreenApp() && (touch.clientX < BROWSER_SWIPE_EDGE_INSET || touch.clientX >= window.innerWidth - BROWSER_SWIPE_EDGE_INSET)) return;
-      if (target.closest('input, textarea, select, [contenteditable="true"], [data-selectable="true"], [aria-label="Live browser preview"], [popover], [data-message-menu]') || horizontalScroller(target)) return;
+      if (target.closest('input:not([data-haptic-target]), textarea, select, [contenteditable="true"], [data-selectable="true"], [aria-label="Live browser preview"], [popover], [data-message-menu]') || horizontalScroller(target)) return;
       const dialog = target.closest('dialog, [data-app-dialog]');
       if (dialog ? dialog.getAttribute('aria-label') !== 'Conversation menu' : !target.closest('main[aria-label="Chat"]')) return;
       swipe = { id: touch.identifier, x: touch.clientX, y: touch.clientY, horizontal: false };
@@ -378,13 +371,13 @@ export function App() {
       onOpen={targetId => openPanel('browser', targetId)} />
   );
 
-  return <MotionConfig reducedMotion="user"><div ref={viewportRef} {...stylex.props(styles.app)}><DialogBackdropReset />
+  return <HapticsContext.Provider value={haptics === true}><MotionConfig reducedMotion="user"><div ref={viewportRef} {...stylex.props(styles.app)}><DialogBackdropReset />
     {!isMobileLayout && <div {...stylex.props(styles.desktopSidebar)}><Sidebar chat={chat} drafts={drafts} metadata={sidebarMetadata} onNew={newChat} onNewIncognito={newIncognitoChat} onOpen={openSession} onSettings={() => openPanel('settings')} onBrowser={() => openPanel('browser')} onMenu={setMenuSession} /></div>}
     <main aria-label="Chat" {...stylex.props(styles.main)}>
       <div className="sr-only" role="status" aria-atomic="true">{announcement}</div>
       <header id="header" {...stylex.props(styles.header)}>
-        <div {...stylex.props(styles.headerLeft)}><span {...stylex.props(ui.glass, styles.mobileMenu)}><IconButton label="Open conversations" style={{ width: 40, height: 40 }} aria-haspopup="dialog" aria-expanded={isDrawer} onClick={() => setDrawer(true)}><Menu size={24} strokeWidth={ICON_STROKE} aria-hidden="true" /></IconButton></span><div {...stylex.props(styles.heading)}><span title={sessionTitle} {...stylex.props(styles.title)}>{sessionTitle}</span><span role={isReconnecting && !suspensionTitle ? 'status' : undefined} {...stylex.props(styles.subtitle)}>{statusText}</span></div></div>
-        <div {...stylex.props(ui.glass, styles.headerActions)}><IconButton label="New chat" style={{ height: 40 }} onClick={newChat}><SquarePen size={23} strokeWidth={ICON_STROKE} aria-hidden="true" /></IconButton>{chat.sessionId && !chat.authError && <IconButton disabled={!chat.isReady || chat.isOpening} label={SESSION_MENU_LABEL} style={{ height: 40 }} aria-haspopup="menu" aria-expanded={menuSession?.id === chat.sessionId} onClick={event => { const id = chat.sessionId; if (menuSession) setMenuSession(undefined); else if (id) setMenuSession({ id, title: sessionTitle, anchor: event.currentTarget }); }}><Ellipsis aria-hidden="true" size={23} strokeWidth={ICON_STROKE} /></IconButton>}</div>
+        <div {...stylex.props(styles.headerLeft)}><span {...stylex.props(ui.glass, styles.mobileMenu)}><IconButton haptic label="Open conversations" style={{ width: 40, height: 40 }} aria-haspopup="dialog" aria-expanded={isDrawer} onClick={() => setDrawer(true)}><Menu size={24} strokeWidth={ICON_STROKE} aria-hidden="true" /></IconButton></span><div {...stylex.props(styles.heading)}><span title={sessionTitle} {...stylex.props(styles.title)}>{sessionTitle}</span><span role={isReconnecting && !suspensionTitle ? 'status' : undefined} {...stylex.props(styles.subtitle)}>{statusText}</span></div></div>
+        <div {...stylex.props(ui.glass, styles.headerActions)}><IconButton haptic label="New chat" style={{ height: 40 }} onClick={newChat}><SquarePen size={23} strokeWidth={ICON_STROKE} aria-hidden="true" /></IconButton>{chat.sessionId && !chat.authError && <IconButton haptic disabled={!chat.isReady || chat.isOpening} label={SESSION_MENU_LABEL} style={{ height: 40 }} aria-haspopup="menu" aria-expanded={menuSession?.id === chat.sessionId} onClick={event => { const id = chat.sessionId; if (menuSession) setMenuSession(undefined); else if (id) setMenuSession({ id, title: sessionTitle, anchor: event.currentTarget }); }}><Ellipsis aria-hidden="true" size={23} strokeWidth={ICON_STROKE} /></IconButton>}</div>
       </header>
       {chat.authError && <div role="alert" {...stylex.props(styles.notice)}><span>Connect to load your conversations.</span><button {...stylex.props(styles.noticeAction)} onClick={() => openPanel('settings')}>Settings</button></div>}
       {isReconnecting && suspensionTitle && <div role="status" className="sr-only">Reconnecting…</div>}
@@ -394,14 +387,14 @@ export function App() {
       </div>
       {isMobileLayout && browserPreview}
       {chat.isReady && !chat.isOpening && !chat.authError && <SessionWorkspace chat={chat} notify={notify} onOpenSession={openSession} onOutputs={() => openPanel('files')} onStateChange={setWorkspaceState} />}
-      <Composer runOptions={runOptions} chat={chat} onBrowser={() => openPanel('browser')} draft={draft} draftKey={draftKey} setDraft={setDraft} revision={revision} notify={notify} textSize={textSize} uiFont={appearance.uiFont} keyboardSize={keyboardSize} sendHaptics={sendHaptics} />
+      <Composer runOptions={runOptions} chat={chat} onBrowser={() => openPanel('browser')} draft={draft} draftKey={draftKey} setDraft={setDraft} revision={revision} notify={notify} textSize={textSize} uiFont={appearance.uiFont} keyboardSize={keyboardSize} />
     </main>
     {isDrawer && <Drawer onClose={() => { setMenuSession(undefined); setDrawer(false); }}><Sidebar chat={chat} drafts={drafts} metadata={sidebarMetadata} isDrawer onClose={() => { setMenuSession(undefined); setDrawer(false); }} onNew={newChat} onNewIncognito={newIncognitoChat} onOpen={openSession} onSettings={() => openPanel('settings')} onBrowser={() => openPanel('browser')} onMenu={setMenuSession} /></Drawer>}
     <AnimatePresence mode="wait">
       {panel === 'settings' ? <Dialog key="settings" title="Settings" onClose={closePanel}>
-        <Settings chat={chat} notifications={notifications} notify={notify} isDarkMode={theme === 'dark'} onThemeToggle={() => changeThemeMode(theme === 'light' ? 'dark' : 'light')} themeMode={themeMode} onThemeModeChange={changeThemeMode} appearance={appearance} onAppearanceChange={changeAppearance} textSize={textSize} onTextSizeChange={changeTextSize} onWorkspace={() => openPanel('workspace')} sendHaptics={sendHaptics} onSendHapticsChange={enabled => {
-          setSendHaptics(enabled);
-          try { localStorage.setItem(SEND_HAPTICS_STORAGE_KEY, enabled ? 'on' : 'off'); }
+        <Settings chat={chat} notifications={notifications} notify={notify} isDarkMode={theme === 'dark'} onThemeToggle={() => changeThemeMode(theme === 'light' ? 'dark' : 'light')} themeMode={themeMode} onThemeModeChange={changeThemeMode} appearance={appearance} onAppearanceChange={changeAppearance} textSize={textSize} onTextSizeChange={changeTextSize} onWorkspace={() => openPanel('workspace')} haptics={haptics} onHapticsChange={enabled => {
+          setHaptics(enabled);
+          try { localStorage.setItem(HAPTICS_STORAGE_KEY, enabled ? 'on' : 'off'); }
           catch { /* Keep the preference for this page when storage is unavailable. */ }
         }} />
       </Dialog> : panel === 'browser' ? <Sheet key={`browser:${chat.sessionId ?? "new"}:${browserTarget ?? "all"}`} title="Browser" isWide onClose={closePanel}>
@@ -424,7 +417,7 @@ export function App() {
     <AnimatePresence>{deleteTarget && <Dialog key={deleteTarget.id} title={DELETE_CONVERSATION_TITLE} initialFocus={() => document.querySelector<HTMLElement>('[data-app-dialog] button[data-cancel]')} onClose={() => setDeleteTarget(undefined)}><p {...stylex.props(styles.deleteTitle)}>{deleteTarget.title}</p><DialogDescription>This also deletes the original conversation and its files in Aside. This cannot be undone.</DialogDescription><DialogActions><Button data-cancel="" onClick={() => setDeleteTarget(undefined)}>Cancel</Button><Button variant="danger" onClick={() => { setDeleteTarget(undefined); setDrawer(false); void chat.deleteSession(deleteTarget.id); }}>Delete</Button></DialogActions></Dialog>}</AnimatePresence>
     <AnimatePresence>{zoom && <Suspense key={zoom} fallback={<Sheet title="Image preview" onClose={() => setZoom(undefined)}><PanelLoading>Loading image…</PanelLoading></Sheet>}><ImagePreview src={zoom} onClose={() => setZoom(undefined)} /></Suspense>}</AnimatePresence>
     <ToastStack toasts={toasts} onDismiss={dismissToast} />
-  </div></MotionConfig>;
+  </div></MotionConfig></HapticsContext.Provider>;
 }
 
 function PanelLoading({ children }: { children: string }) {

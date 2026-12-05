@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 're
 import * as stylex from '@stylexjs/stylex';
 import { motion, usePresence, useReducedMotion, useTransform, type HTMLMotionProps, type MotionValue } from 'motion/react';
 import { tokens } from './tokens.stylex';
+import { HapticPress } from './haptics';
 
 export const ICON_STROKE = 1.8;
 export const DEFAULT_RECENT_CHAT_LIMIT = 10;
@@ -15,9 +16,10 @@ export const OPEN_DIALOG_SELECTOR = 'dialog[open], [data-app-dialog][data-open]'
 const DIALOG_EASE = [0.22, 1, 0.36, 1] as const;
 const SHEET_CLOSED_Y = '100%';
 
-export function IconButton({ label, children, isOutlined = false, ...props }: HTMLMotionProps<'button'> & { label: string; children: ReactNode; isOutlined?: boolean }) {
+export function IconButton({ label, children, isOutlined = false, haptic, ...props }: HTMLMotionProps<'button'> & { label: string; children: ReactNode; isOutlined?: boolean; haptic?: boolean | (() => void) }) {
   const shouldReduceMotion = useReducedMotion();
-  return <motion.button {...stylex.props(styles.iconButton, isOutlined && styles.outlined)} type="button" aria-label={label} title={label} whileTap={shouldReduceMotion ? undefined : { scale: .92 }} {...props}>{children}</motion.button>;
+  const button = <motion.button {...stylex.props(styles.iconButton, isOutlined && styles.outlined)} type="button" aria-label={label} title={label} whileTap={shouldReduceMotion ? undefined : { scale: .92 }} {...props}>{children}</motion.button>;
+  return haptic ? <HapticPress rounded disabled={props.disabled} onTap={typeof haptic === 'function' ? haptic : undefined}>{button}</HapticPress> : button;
 }
 
 export function BrowserIcon({ size = 22 }: { size?: number }) {
@@ -60,7 +62,7 @@ export function Sheet({ title, children, onClose, isWide = false, isFullScreen =
       gesture = undefined;
       hasDraggedRef.current = false;
       const target = event.target;
-      if (!surface || !isOpenRef.current || !(target instanceof Element) || target.closest('dialog') !== ref.current || target.closest('input, textarea, select, [contenteditable="true"], iframe, [data-selectable="true"]')) return;
+      if (!surface || !isOpenRef.current || !(target instanceof Element) || target.closest('dialog') !== ref.current || target.closest('input:not([data-haptic-target]), textarea, select, [contenteditable="true"], iframe, [data-selectable="true"]')) return;
       for (let element: Element | null = target; element && element !== surface; element = element.parentElement) {
         if (element.scrollTop > 0 && /^(auto|scroll)$/.test(getComputedStyle(element).overflowY)) return;
       }
@@ -157,7 +159,7 @@ export function focusDialogSurface(dialog: HTMLDialogElement) {
   if (active instanceof HTMLElement && dialog.contains(active) && active.hasAttribute('autofocus')) return;
   const autoFocusTarget = dialog.querySelector<HTMLElement>('[data-dialog-surface] [autofocus]');
   const closeTarget = dialog.querySelector<HTMLElement>('[data-dialog-surface] button[aria-label="Close"]:not([disabled]), [data-dialog-surface] button[aria-label^="Close "]:not([disabled])');
-  const fallbackTarget = dialog.querySelector<HTMLElement>('[data-dialog-surface] button:not([disabled]), [data-dialog-surface] input:not([disabled]), [data-dialog-surface] textarea:not([disabled]), [data-dialog-surface] select:not([disabled]), [data-dialog-surface] [tabindex]:not([tabindex="-1"])');
+  const fallbackTarget = dialog.querySelector<HTMLElement>('[data-dialog-surface] button:not([disabled]), [data-dialog-surface] input:not([disabled], [aria-hidden="true"]), [data-dialog-surface] textarea:not([disabled]), [data-dialog-surface] select:not([disabled]), [data-dialog-surface] [tabindex]:not([tabindex="-1"])');
   const target = autoFocusTarget ?? closeTarget ?? fallbackTarget;
   (target ?? dialog).focus({ preventScroll: true });
 }

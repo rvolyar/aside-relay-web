@@ -7,6 +7,7 @@ import { tokens } from './tokens.stylex';
 import { ICON_STROKE, styles as ui } from './ui';
 import { Dialog } from './Dialog';
 import { Button } from './Button';
+import { HapticPress } from './haptics';
 import type { AvailableModel, ModelConfig, UseChat } from './types';
 
 const MODEL_STORAGE_KEY = 'asideModel';
@@ -113,9 +114,9 @@ export function ModelPicker({ selection, disabled, isRunning }: {
   const open = () => { selection.reload(); setOpen(true); };
 
   return <>
-    <button type="button" aria-label={'Choose model, ' + name + (thinkingLabel ? ', ' + thinkingLabel : '')} aria-haspopup="dialog" aria-expanded={isOpen} disabled={disabled || selection.isUpdating} {...stylex.props(styles.trigger, ui.glass)} onPointerDown={event => { if (event.pointerType === 'touch') { event.preventDefault(); if (!disabled && !selection.isUpdating) open(); } }} onClick={open}>
+    <HapticPress disabled={disabled || selection.isUpdating} onTap={open}><button type="button" aria-label={'Choose model, ' + name + (thinkingLabel ? ', ' + thinkingLabel : '')} aria-haspopup="dialog" aria-expanded={isOpen} disabled={disabled || selection.isUpdating} {...stylex.props(styles.trigger, ui.glass)} onPointerDown={event => { if (event.pointerType === 'touch') { event.preventDefault(); if (!disabled && !selection.isUpdating) open(); } }} onClick={open}>
       <span {...stylex.props(styles.triggerText)}><span {...stylex.props(styles.name)}>{name}</span>{thinkingLabel && <span {...stylex.props(styles.effort)}>{thinkingLabel}</span>}</span><ChevronDown size={13} strokeWidth={ICON_STROKE} aria-hidden="true" />
-    </button>
+    </button></HapticPress>
     <AnimatePresence>{isOpen && <Dialog key="models" title="Models" onClose={close}>
       {isRunning && <p {...stylex.props(styles.note)}>Applies to your next response.</p>}
       {selection.error ? <p role="alert" {...stylex.props(styles.note)}>{selection.error} <Button size="compact" onClick={selection.reload}>Try again</Button></p> : !selection.current && <p role="status" {...stylex.props(styles.note)}>Loading models…</p>}

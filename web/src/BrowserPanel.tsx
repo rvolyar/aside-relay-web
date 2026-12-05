@@ -27,6 +27,7 @@ import { ImagePreview } from "./ImagePreview"
 import { useBrowserInput } from "./useBrowserInput"
 import { Button } from "./Button"
 import { Dialog, DialogActions, DialogDescription } from "./Dialog"
+import { HapticPress } from "./haptics"
 
 const TAB_REFRESH_INTERVAL_MS = 2_000
 const PREVIEW_REFRESH_INTERVAL_MS = 1_000
@@ -376,7 +377,7 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
   return (
     <section ref={panelRef} {...stylex.props(styles.panel)} aria-label="Browser tabs">
       <header {...stylex.props(styles.header)}>
-        {selectedTab ? <button
+        {selectedTab ? <HapticPress rounded disabled={!!busyAction}><button
           ref={backButtonRef}
           {...stylex.props(styles.iconButton)}
           type="button"
@@ -385,14 +386,14 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
           onClick={() => setSelectedTab(undefined)}
         >
           <ArrowLeft size={ICON_SIZE} strokeWidth={ICON_STROKE} />
-        </button> : <span aria-hidden="true" />}
+        </button></HapticPress> : <span aria-hidden="true" />}
         {selectedTab ? <div {...stylex.props(styles.selectedHeading)}>
           <span {...stylex.props(styles.browserCaption)}>Remote browser</span>
           <h2 {...stylex.props(styles.tabTitle)} title={selectedTab.title}>{selectedTab.title || "Untitled tab"}</h2>
         </div> : <h2 {...stylex.props(styles.heading)}>Browser</h2>}
-        <button {...stylex.props(styles.iconButton)} type="button" aria-label="Close browser" onClick={onClose}>
+        <HapticPress rounded><button {...stylex.props(styles.iconButton)} type="button" aria-label="Close browser" onClick={onClose}>
           <X size={ICON_SIZE} strokeWidth={ICON_STROKE} />
-        </button>
+        </button></HapticPress>
       </header>
 
       {selectedTab ? (
@@ -426,7 +427,7 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
               {websiteUrl && <Button size="compact" nativeButton={false} render={<a href={websiteUrl} target="_blank" rel="noopener noreferrer external" />} aria-label={OPEN_IN_BROWSER_LABEL} {...stylex.props(styles.externalLink)}>
                 <ExternalLink size={16} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>Open locally</span>
               </Button>}
-              <Button size="compact" aria-label="Expand browser view" disabled={!previewSource || !canControl} {...stylex.props(styles.expandView)} onClick={() => setPreviewExpanded(true)}><Maximize2 size={16} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>Expand</span></Button>
+              <HapticPress disabled={!previewSource || !canControl}><Button size="compact" aria-label="Expand browser view" disabled={!previewSource || !canControl} {...stylex.props(styles.expandView)} onClick={() => setPreviewExpanded(true)}><Maximize2 size={16} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>Expand</span></Button></HapticPress>
             </div>
           </div>
 
@@ -476,9 +477,9 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
       ) : (
         <div {...stylex.props(styles.listView)}>
           <div {...stylex.props(styles.modeTabs)}>
-            <Button size="compact" variant={listMode === "tabs" ? "primary" : undefined} onClick={() => setListMode("tabs")}><Globe2 size={16} />Tabs</Button>
-            <Button size="compact" variant={listMode === "history" ? "primary" : undefined} onClick={() => setListMode("history")}><History size={16} />History</Button>
-            <Button size="compact" variant={listMode === "bookmarks" ? "primary" : undefined} onClick={() => setListMode("bookmarks")}><Bookmark size={16} />Bookmarks</Button>
+            <HapticPress disabled={listMode === "tabs"}><Button size="compact" variant={listMode === "tabs" ? "primary" : undefined} onClick={() => setListMode("tabs")}><Globe2 size={16} />Tabs</Button></HapticPress>
+            <HapticPress disabled={listMode === "history"}><Button size="compact" variant={listMode === "history" ? "primary" : undefined} onClick={() => setListMode("history")}><History size={16} />History</Button></HapticPress>
+            <HapticPress disabled={listMode === "bookmarks"}><Button size="compact" variant={listMode === "bookmarks" ? "primary" : undefined} onClick={() => setListMode("bookmarks")}><Bookmark size={16} />Bookmarks</Button></HapticPress>
           </div>
           <div {...stylex.props(styles.searchRow)}>
             <label {...stylex.props(styles.searchBox)}>

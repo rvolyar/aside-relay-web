@@ -9,6 +9,7 @@ import type { SessionMenuTarget } from './SessionMenu';
 import { tokens } from './tokens.stylex';
 import { DEFAULT_RECENT_CHAT_LIMIT, ICON_STROKE, SESSION_CHANGE_EVENT, BrowserIcon, IconButton, styles as ui } from './ui';
 import { Button } from './Button';
+import { HapticPress } from './haptics';
 import { PopoverMenu } from './PopoverMenu';
 import { useAutoRefresh } from './useAutoRefresh';
 
@@ -265,8 +266,8 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
     const target = targetFor(event.target); if (!target) return;
     event.preventDefault(); onMenu(target);
   }}>
-    <div {...stylex.props(styles.top)}><span {...stylex.props(styles.brand)}><img src="/icons/mark.svg" width={24} height={24} alt="" aria-hidden="true" />{APP_NAME}</span>{isDrawer && <IconButton label="Close conversations" onClick={onClose}><X size={22} strokeWidth={ICON_STROKE} /></IconButton>}</div>
-    <div {...stylex.props(styles.newChatRow)}><button {...stylex.props(styles.newChat)} onClick={onNew}><Plus size={20} strokeWidth={ICON_STROKE} />New chat</button>{onNewIncognito && <button type="button" aria-label="New incognito chat" {...stylex.props(styles.incognito)} onClick={onNewIncognito}><EyeOff size={17} strokeWidth={ICON_STROKE} aria-hidden="true" />Incognito</button>}</div>
+    <div {...stylex.props(styles.top)}><span {...stylex.props(styles.brand)}><img src="/icons/mark.svg" width={24} height={24} alt="" aria-hidden="true" />{APP_NAME}</span>{isDrawer && <IconButton haptic label="Close conversations" onClick={onClose}><X size={22} strokeWidth={ICON_STROKE} /></IconButton>}</div>
+    <div {...stylex.props(styles.newChatRow)}><HapticPress grow><button {...stylex.props(styles.newChat)} onClick={onNew}><Plus size={20} strokeWidth={ICON_STROKE} />New chat</button></HapticPress>{onNewIncognito && <HapticPress><button type="button" aria-label="New incognito chat" {...stylex.props(styles.incognito)} onClick={onNewIncognito}><EyeOff size={17} strokeWidth={ICON_STROKE} aria-hidden="true" />Incognito</button></HapticPress>}</div>
     <div {...stylex.props(styles.search)}><Search size={17} strokeWidth={ICON_STROKE} /><input aria-label="Search conversations" placeholder="Search" value={chat.searchQuery} onChange={event => chat.setSearchQuery(event.target.value)} {...stylex.props(styles.searchInput)} />{chat.searchQuery && <button {...stylex.props(styles.clear)} aria-label="Clear search" onClick={() => chat.setSearchQuery('')}><X size={16} /></button>}</div>
     {isShowingAll && <div {...stylex.props(styles.controls)}>
       <div {...stylex.props(styles.segment)}><button type="button" aria-pressed={view === 'active'} {...stylex.props(styles.control, view === 'active' && styles.activeControl)} onClick={() => setView('active')}>Chats</button><button type="button" aria-pressed={view === 'archived'} {...stylex.props(styles.control, view === 'archived' && styles.activeControl)} onClick={() => setView('archived')}><span>Archive</span></button></div>
@@ -305,7 +306,7 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
       {!rows.length && <p role="status" {...stylex.props(styles.empty)}>{isLoadingRecent || isExpanded && (isLoadingNative || !isCurrentQuery) ? 'Loading conversations…' : nativeError ? 'Could not load conversations.' : chat.isLoadingSessions ? 'Loading conversations…' : chat.authError ? 'Connect in Settings to see your conversations.' : chat.searchQuery || projectIds.length || statuses.length ? 'No matching conversations' : view === 'archived' ? 'No archived conversations.' : 'Your conversations will appear here.'}</p>}
     </div>
     {!isLoadingRecent && !chat.searchQuery.trim() && (isShowingAll || !showPinned || recentSessions.length > recentLimit || chat.hasMore) && <Button {...stylex.props(styles.showAll)} aria-expanded={isShowingAll} onClick={() => { if (!isShowingAll) refreshProjects(); setShowingAll(!isShowingAll); setView('active'); setProjectIds([]); setStatuses([]); setFilterMenu(undefined); }}>{isShowingAll ? 'Show recent' : 'Show all'}<ChevronRight size={16} aria-hidden="true" /></Button>}
-    <div {...stylex.props(styles.bottom)}><button {...stylex.props(styles.nav)} onClick={onBrowser}><BrowserIcon size={19} />Browser</button><button {...stylex.props(styles.nav)} onClick={onSettings}><Settings2 size={19} strokeWidth={ICON_STROKE} />Settings<span {...stylex.props(styles.connection, chat.isConnected && styles.connected)} role="img" aria-label={chat.isConnected ? 'Connected' : 'Disconnected'} /></button></div>
+    <div {...stylex.props(styles.bottom)}><HapticPress fullWidth><button {...stylex.props(styles.nav)} onClick={onBrowser}><BrowserIcon size={19} />Browser</button></HapticPress><HapticPress fullWidth><button {...stylex.props(styles.nav)} onClick={onSettings}><Settings2 size={19} strokeWidth={ICON_STROKE} />Settings<span {...stylex.props(styles.connection, chat.isConnected && styles.connected)} role="img" aria-label={chat.isConnected ? 'Connected' : 'Disconnected'} /></button></HapticPress></div>
   </aside>;
 }
 

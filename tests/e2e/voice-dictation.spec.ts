@@ -106,6 +106,23 @@ test('arrow waits for transcription, then sends exactly once', async ({ page, mo
   expect(deliveries(mockAside.socketMessages)).toHaveLength(1);
 });
 
+test('native haptic taps start and stop dictation once', async ({ page, isMobile, mockAside }) => {
+  test.skip(!isMobile, 'Haptics use the native iPhone switch.');
+  await page.addInitScript(() => localStorage.setItem('asideRelaySendHaptics', 'on'));
+  let recordings = 0;
+  await prepare(page, async route => {
+    recordings += 1;
+    await route.fulfill({ json: { text: 'Voice with haptics.' } });
+  });
+  for (const name of ['Start dictation', 'Stop recording']) {
+    await page.getByRole('button', { name, exact: true })
+      .locator('xpath=following-sibling::input[@data-haptic-target]').tap();
+  }
+  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue('Voice with haptics.');
+  expect(recordings).toBe(1);
+  expect(deliveries(mockAside.socketMessages)).toHaveLength(0);
+});
+
 test('an edit made while transcribing is kept for review', async ({ page, mockAside }, testInfo) => {
   let finish = () => {};
   const pending = new Promise<void>(resolve => { finish = resolve; });

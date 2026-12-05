@@ -10,6 +10,7 @@ import { AnimatePresence } from 'motion/react';
 import { getMediaFormat, MediaPlayer } from './MediaPlayer';
 import { Button } from './Button';
 import { Dialog, DialogActions, DialogDescription } from './Dialog';
+import { HapticPress } from './haptics';
 import { Sheet, ICON_STROKE } from './ui';
 import { tokens } from './tokens.stylex';
 
@@ -99,7 +100,7 @@ export function Artifacts({ sessionId, request, notify, onClose, onZoom }: {
   }
 
   return <Sheet title="Files" onClose={onClose} isWide>
-    <div {...stylex.props(styles.header)}><div><h2 {...stylex.props(styles.title)}>Files</h2><p {...stylex.props(styles.subtitle)}>{!isLoading && !hasListError && `${items.length} ${items.length === 1 ? 'file' : 'files'} from this conversation`}</p></div>{selected && <div {...stylex.props(styles.actions)}><Button size="compact" onClick={() => { void navigator.clipboard.writeText(selected.absolutePath).then(() => notify('File path copied.', 'success'), () => notify('Could not copy the file path.', 'error')); }}><Copy size={16} />Copy path</Button><Button size="compact" onClick={() => setRenaming(true)}><Pencil size={16} />Rename</Button><Button size="compact" variant="danger" onClick={() => setDeleting(true)}><Trash2 size={16} />Delete</Button></div>}</div>
+    <div {...stylex.props(styles.header)}><div><h2 {...stylex.props(styles.title)}>Files</h2><p {...stylex.props(styles.subtitle)}>{!isLoading && !hasListError && `${items.length} ${items.length === 1 ? 'file' : 'files'} from this conversation`}</p></div>{selected && <div {...stylex.props(styles.actions)}><Button size="compact" onClick={() => { void navigator.clipboard.writeText(selected.absolutePath).then(() => notify('File path copied.', 'success'), () => notify('Could not copy the file path.', 'error')); }}><Copy size={16} />Copy path</Button><HapticPress><Button size="compact" onClick={() => setRenaming(true)}><Pencil size={16} />Rename</Button></HapticPress><Button size="compact" variant="danger" onClick={() => setDeleting(true)}><Trash2 size={16} />Delete</Button></div>}</div>
     <div {...stylex.props(styles.layout)}>
       <div {...stylex.props(styles.list)}>{isLoading && <p role="status" {...stylex.props(styles.empty)}>Loading…</p>}{hasListError && <PreviewError message="Could not load files." onRetry={() => setListRevision(value => value + 1)} />}{!isLoading && !hasListError && items.length === 0 && <p {...stylex.props(styles.empty)}>No output files yet.</p>}{items.map(item => <button type="button" key={item.path} aria-current={selected?.path === item.path} {...stylex.props(styles.item, selected?.path === item.path && styles.selectedItem)} onClick={() => setSelected(item)}>{fileIcon(item)}<span {...stylex.props(styles.itemText)}><strong {...stylex.props(styles.itemName)}>{item.name}</strong><small {...stylex.props(styles.itemMeta)}>{formatBytes(item.bytes)} · {new Date(item.mtime).toLocaleString()}</small></span></button>)}</div>
       <div {...stylex.props(styles.preview)}>{selected ? <>

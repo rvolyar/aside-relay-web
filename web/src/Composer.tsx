@@ -8,6 +8,7 @@ import type { RunOptions, UploadAttachment, UseChat } from './types';
 import { ModelPicker, useModelSelection } from './ModelPicker';
 import type { ContextReference } from './ContextPicker';
 import { useVoiceDictation } from './useVoiceDictation';
+import { HapticPress, HapticTarget } from './haptics';
 
 const ContextPicker = lazy(() => import('./ContextPicker').then(module => ({ default: module.ContextPicker })));
 
@@ -17,10 +18,9 @@ const MAX_ATTACHMENTS = 12;
 const COMPACT_DRAFT_HEIGHT = 28;
 const MAX_DRAFT_HEIGHT = 160;
 const METER_BARS = 20;
-const TAP_SLOP = 10;
 
-export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision, notify, textSize, uiFont, keyboardSize, runOptions, sendHaptics }: {
-  chat: UseChat; onBrowser: () => void; draft: string; draftKey: string; setDraft: (value: string) => void; revision: number; notify: (text: string, kind?: 'error' | 'success') => void; textSize: number; uiFont: string; keyboardSize: 'closed' | 'normal' | 'compact'; runOptions?: RunOptions; sendHaptics?: boolean;
+export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision, notify, textSize, uiFont, keyboardSize, runOptions }: {
+  chat: UseChat; onBrowser: () => void; draft: string; draftKey: string; setDraft: (value: string) => void; revision: number; notify: (text: string, kind?: 'error' | 'success') => void; textSize: number; uiFont: string; keyboardSize: 'closed' | 'normal' | 'compact'; runOptions?: RunOptions;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const modelSelection = useModelSelection(chat, notify);
@@ -238,9 +238,20 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
     return (text: string) => completeDictationRef.current?.(text, target);
   }
 
+  function startDictation(moveFocus = false) {
+    void dictation.start(transcriptHandler({ draftKey, revision }));
+    input.current?.blur();
+    if (moveFocus) requestAnimationFrame(() => cancelDictationButton.current?.focus({ preventScroll: true }));
+  }
+
+  function cancelDictation(moveFocus = false) {
+    dictation.cancel();
+    if (moveFocus) requestAnimationFrame(() => micButton.current?.focus({ preventScroll: true }));
+  }
+
   return <footer id="composer" {...stylex.props(styles.footer, isExpanded && styles.expandedFooter)} onFocusCapture={() => setFocus(true)} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocus(false); }}>
     <div {...stylex.props(styles.tools, isNewChat && styles.newChatTools)}>
-      <motion.button type="button" aria-haspopup="dialog" aria-label="Open browser" {...stylex.props(styles.browser, isNewChat && styles.browserWhenComposerActive, ui.glass)} whileTap={shouldReduceMotion ? undefined : { scale: .96 }} onPointerDown={event => { if (event.pointerType === 'touch') { event.preventDefault(); onBrowser(); } }} onClick={onBrowser}><BrowserIcon size={17} /><span>Browser</span></motion.button>
+      <span {...stylex.props(styles.tapTarget, isNewChat && styles.browserWhenComposerActive)}><motion.button type="button" aria-haspopup="dialog" aria-label="Open browser" {...stylex.props(styles.browser, ui.glass)} whileTap={shouldReduceMotion ? undefined : { scale: .96 }} onPointerDown={event => { if (event.pointerType === 'touch') { event.preventDefault(); onBrowser(); } }} onClick={onBrowser}><BrowserIcon size={17} /><span>Browser</span></motion.button><HapticTarget onTap={onBrowser} /></span>
       <ModelPicker selection={modelSelection} disabled={!chat.isReady || chat.isOpening || chat.isSending || !!chat.authError} isRunning={chat.isRunning} />
     </div>
     <form {...stylex.props(styles.composer, ui.glass, isExpanded && styles.expandedComposer)} onSubmit={event => { event.preventDefault(); void submit(); }} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); void addFiles([...event.dataTransfer.files]); }}>
@@ -251,29 +262,22 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
       </AnimatePresence>
       {hasFailedUpload && <p role="status" {...stylex.props(styles.uploadWarning)}>Remove failed attachments before sending.</p>}
       {dictationState?.phase === 'error' && <div {...stylex.props(styles.dictationWarning)}><span id="dictation-error" role="alert">{dictationState.message}</span><IconButton label="Dismiss dictation error" onClick={() => dictation.cancel()}><X size={16} strokeWidth={ICON_STROKE} /></IconButton></div>}
-      {!isDictating && <div {...stylex.props(styles.inputActions)}><IconButton label="Add to message" aria-haspopup="dialog" style={{ width: 36, height: 36 }} disabled={isInputDisabled} onClick={() => setAddingContext(true)}><Plus size={24} strokeWidth={ICON_STROKE} /></IconButton></div>}
+      {!isDictating && <div {...stylex.props(styles.inputActions)}><IconButton haptic label="Add to message" aria-haspopup="dialog" style={{ width: 36, height: 36 }} disabled={isInputDisabled} onClick={() => setAddingContext(true)}><Plus size={24} strokeWidth={ICON_STROKE} /></IconButton></div>}
       <textarea ref={input} id="draft" aria-label="Message" placeholder={chat.authError ? 'Connect in Settings' : chat.isRunning ? 'Follow up' : 'Message'} rows={1} value={draft} disabled={isInputDisabled} {...stylex.props(styles.input, isExpanded && styles.expandedInput, isCompactKeyboard && styles.shortInput, isDictating && styles.dictationDraft, isDictating && dictationState.phase !== 'transcribing' && !draft && styles.hiddenDraft)} onChange={event => { draftRef.current = event.target.value; setDraft(event.target.value); }} onPaste={event => { const files = [...event.clipboardData.files]; if (files.length) { event.preventDefault(); void addFiles(files); } }} onKeyDown={event => { if (event.key === 'Enter' && !isDictating && !event.shiftKey && !event.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) { event.preventDefault(); submit(); } }} />
       {isDictating ? <div role="group" aria-label="Voice dictation" {...stylex.props(styles.dictationRow)}>
-        <IconButton ref={cancelDictationButton} label="Cancel dictation" style={{ width: 38, height: 38 }} onClick={event => {
-          dictation.cancel();
-          if (event.detail === 0) requestAnimationFrame(() => micButton.current?.focus({ preventScroll: true }));
-        }}><X size={20} strokeWidth={ICON_STROKE} aria-hidden="true" /></IconButton>
+        <IconButton haptic={cancelDictation} ref={cancelDictationButton} label="Cancel dictation" style={{ width: 38, height: 38 }} onClick={event => cancelDictation(event.detail === 0)}><X size={20} strokeWidth={ICON_STROKE} aria-hidden="true" /></IconButton>
         {dictationState.phase === 'recording' ? <>
           <RecordingMeter startedAt={dictationState.startedAt} analyser={dictationState.analyser} />
-          <IconButton label="Stop recording" title="Stop recording and add to draft" style={{ width: 38, height: 38 }} onClick={() => dictation.stop()}><Square size={13} fill="currentColor" aria-hidden="true" /></IconButton>
-          <motion.button type="button" aria-label="Transcribe and send" title="Transcribe and send" disabled={!canSendDictation} {...stylex.props(styles.send)} whileTap={shouldReduceMotion ? undefined : { scale: .88 }} onClick={() => dictation.stop(transcriptHandler({ draftKey, revision, send: { draft: draftRef.current, attachments: attachmentDraftsRef.current.get(draftKey) } }))}><ArrowUp size={22} strokeWidth={2.2} aria-hidden="true" /></motion.button>
+          <IconButton haptic label="Stop recording" title="Stop recording and add to draft" style={{ width: 38, height: 38 }} onClick={() => dictation.stop()}><Square size={13} fill="currentColor" aria-hidden="true" /></IconButton>
+          <HapticPress rounded disabled={!canSendDictation}><motion.button type="button" aria-label="Transcribe and send" title="Transcribe and send" disabled={!canSendDictation} {...stylex.props(styles.send)} whileTap={shouldReduceMotion ? undefined : { scale: .88 }} onClick={() => dictation.stop(transcriptHandler({ draftKey, revision, send: { draft: draftRef.current, attachments: attachmentDraftsRef.current.get(draftKey) } }))}><ArrowUp size={22} strokeWidth={2.2} aria-hidden="true" /></motion.button></HapticPress>
         </> : <span role="status" {...stylex.props(styles.dictationStatus)}>{dictationState.phase === 'starting' ? 'Waiting for microphone…' : 'Transcribing…'}</span>}
       </div> : <div {...stylex.props(styles.submitActions)}>
-        {dictation.isAvailable && <IconButton ref={micButton} label="Start dictation" aria-describedby={dictationState?.phase === 'error' ? 'dictation-error' : undefined} style={{ width: 38, height: 38 }} onClick={event => {
-          void dictation.start(transcriptHandler({ draftKey, revision }));
-          input.current?.blur();
-          if (event.detail === 0) requestAnimationFrame(() => cancelDictationButton.current?.focus({ preventScroll: true }));
-        }}><Mic size={21} strokeWidth={ICON_STROKE} aria-hidden="true" /></IconButton>}
+        {dictation.isAvailable && <IconButton haptic={startDictation} ref={micButton} label="Start dictation" aria-describedby={dictationState?.phase === 'error' ? 'dictation-error' : undefined} style={{ width: 38, height: 38 }} onClick={event => startDictation(event.detail === 0)}><Mic size={21} strokeWidth={ICON_STROKE} aria-hidden="true" /></IconButton>}
         {chat.isRunning && !hasInput
-        ? <motion.button key="stop" type="button" aria-label={chat.isStopping ? 'Stopping response' : 'Stop response'} title="Stop response" disabled={chat.isStopping} aria-busy={chat.isStopping} whileTap={shouldReduceMotion ? undefined : { scale: .88 }} {...stylex.props(styles.stop)} onPointerDown={event => { isTouchSubmissionRef.current = false; if (event.pointerType === 'touch') event.preventDefault(); }} onClick={event => { if (event.detail === 0 || !isTouchSubmissionRef.current) void chat.abort(); }}><Square size={13} fill="currentColor" /></motion.button>
-        : <span key="send" {...stylex.props(styles.sendTarget)}>
+        ? <HapticPress key="stop" rounded disabled={chat.isStopping}><motion.button type="button" aria-label={chat.isStopping ? 'Stopping response' : 'Stop response'} title="Stop response" disabled={chat.isStopping} aria-busy={chat.isStopping} whileTap={shouldReduceMotion ? undefined : { scale: .88 }} {...stylex.props(styles.stop)} onPointerDown={event => { isTouchSubmissionRef.current = false; if (event.pointerType === 'touch') event.preventDefault(); }} onClick={event => { if (event.detail === 0 || !isTouchSubmissionRef.current) void chat.abort(); }}><Square size={13} fill="currentColor" /></motion.button></HapticPress>
+        : <span key="send" {...stylex.props(styles.tapTarget)}>
           <motion.button type="submit" id="send" aria-label={submitLabel} title={submitLabel} disabled={!canSubmit} whileTap={shouldReduceMotion ? undefined : { scale: .88 }} {...stylex.props(styles.send, followUpAction && styles.followUpSend)} onPointerDown={event => { isTouchSubmissionRef.current = event.pointerType === 'touch'; if (isTouchSubmissionRef.current) { event.preventDefault(); submit(); } }} onClick={event => { if (isTouchSubmissionRef.current && event.detail > 0) event.preventDefault(); }}>{followUpAction}<ArrowUp size={followUpAction ? 16 : 22} strokeWidth={2.2} aria-hidden="true" /></motion.button>
-          {sendHaptics && canSubmit && !chat.isSending && !followUpAction && <SendHapticTarget onTap={() => {
+          {canSubmit && !chat.isSending && <HapticTarget rounded={!followUpAction} onTap={() => {
             isTouchSubmissionRef.current = true;
             submit();
           }} />}
@@ -285,39 +289,6 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
       <ContextPicker request={chat.request} sessionId={chat.sessionId} onSelect={addContext} onChooseFiles={() => fileInput.current?.click()} onChooseFolder={() => folderInput.current?.click()} onClose={() => setAddingContext(false)} />
     </Suspense>}</AnimatePresence>
   </footer>;
-}
-
-function SendHapticTarget({ onTap }: { onTap: () => void }) {
-  const start = useRef<{ id: number; x: number; y: number }>(undefined);
-  const tapped = useRef(false);
-  function isNearStart(touch: { identifier: number; clientX: number; clientY: number } | undefined) {
-    const origin = start.current;
-    return !!touch && !!origin && touch.identifier === origin.id
-      && Math.hypot(touch.clientX - origin.x, touch.clientY - origin.y) <= TAP_SLOP;
-  }
-
-  // The real button remains available to keyboard and assistive technology.
-  // Let WebKit finish the native switch toggle before submitting a touch tap.
-  return <input type="checkbox" aria-hidden="true" tabIndex={-1} ref={element => element?.setAttribute('switch', '')}
-    {...stylex.props(styles.sendHapticTarget)}
-    onMouseDown={event => event.preventDefault()}
-    onClick={event => { if (!event.nativeEvent.isTrusted) tapped.current = false; }}
-    onTouchStart={event => {
-      tapped.current = false;
-      const touch = event.touches.length === 1 ? event.touches[0] : undefined;
-      start.current = touch && { id: touch.identifier, x: touch.clientX, y: touch.clientY };
-    }}
-    onTouchMove={event => { if (!isNearStart(event.touches[0])) start.current = undefined; }}
-    onTouchEnd={event => {
-      tapped.current = !event.touches.length && isNearStart(event.changedTouches[0]);
-      start.current = undefined;
-    }}
-    onTouchCancel={() => { start.current = undefined; tapped.current = false; }}
-    onInput={event => {
-      const shouldSend = tapped.current && event.nativeEvent.isTrusted;
-      tapped.current = false;
-      if (shouldSend) onTap();
-    }} />;
 }
 
 function RecordingMeter({ startedAt, analyser }: { startedAt: number; analyser?: AnalyserNode }) {
@@ -390,8 +361,7 @@ const styles = stylex.create({
   dictationStatus: { color: tokens.muted, fontSize: '.8125rem' },
   dictationWarning: { order: -1, display: 'flex', gridColumn: '1 / -1', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 10, gap: 6, color: tokens.danger, fontSize: '.8125rem', overflowWrap: 'anywhere' },
   stop: { width: 38, height: 38, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderStyle: 'solid', borderColor: tokens.primary, backgroundColor: tokens.primary, color: tokens.primaryForeground, flexShrink: 0 },
-  sendTarget: { position: 'relative', display: 'flex', flexShrink: 0 },
-  sendHapticTarget: { display: 'none', '@media (pointer: coarse)': { display: 'block' }, position: 'absolute', inset: 0, width: '100%', height: '100%', margin: 0, opacity: 0, appearance: 'auto', clipPath: 'circle(50%)', touchAction: 'manipulation' },
+  tapTarget: { position: 'relative', display: 'flex', flexShrink: 0 },
   send: { width: 38, height: 38, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', borderWidth: 0, backgroundColor: tokens.primary, color: tokens.primaryForeground, flexShrink: 0 },
   followUpSend: { width: 'auto', minWidth: 68, padding: '0 10px', borderRadius: 20, gap: 4, fontSize: '.8125rem', fontWeight: 650 },
   attachments: { order: -2, gridColumn: '1 / -1', display: 'flex', gap: 10, overflowX: 'auto', padding: '0 10px 10px', maxWidth: '100%', minWidth: 0 },
