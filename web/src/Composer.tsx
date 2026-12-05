@@ -17,9 +17,10 @@ const MAX_ATTACHMENTS = 12;
 const COMPACT_DRAFT_HEIGHT = 28;
 const MAX_DRAFT_HEIGHT = 160;
 const METER_BARS = 20;
+const TAP_SLOP = 10;
 
-export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision, notify, textSize, uiFont, keyboardSize, runOptions }: {
-  chat: UseChat; onBrowser: () => void; draft: string; draftKey: string; setDraft: (value: string) => void; revision: number; notify: (text: string, kind?: 'error' | 'success') => void; textSize: number; uiFont: string; keyboardSize: 'closed' | 'normal' | 'compact'; runOptions?: RunOptions;
+export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision, notify, textSize, uiFont, keyboardSize, runOptions, sendHaptics }: {
+  chat: UseChat; onBrowser: () => void; draft: string; draftKey: string; setDraft: (value: string) => void; revision: number; notify: (text: string, kind?: 'error' | 'success') => void; textSize: number; uiFont: string; keyboardSize: 'closed' | 'normal' | 'compact'; runOptions?: RunOptions; sendHaptics?: boolean;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const modelSelection = useModelSelection(chat, notify);
@@ -270,7 +271,13 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
         }}><Mic size={21} strokeWidth={ICON_STROKE} aria-hidden="true" /></IconButton>}
         {chat.isRunning && !hasInput
         ? <motion.button key="stop" type="button" aria-label={chat.isStopping ? 'Stopping response' : 'Stop response'} title="Stop response" disabled={chat.isStopping} aria-busy={chat.isStopping} whileTap={shouldReduceMotion ? undefined : { scale: .88 }} {...stylex.props(styles.stop)} onPointerDown={event => { isTouchSubmissionRef.current = false; if (event.pointerType === 'touch') event.preventDefault(); }} onClick={event => { if (event.detail === 0 || !isTouchSubmissionRef.current) void chat.abort(); }}><Square size={13} fill="currentColor" /></motion.button>
-        : <motion.button key="send" type="submit" id="send" aria-label={submitLabel} title={submitLabel} disabled={!canSubmit} whileTap={shouldReduceMotion ? undefined : { scale: .88 }} {...stylex.props(styles.send, followUpAction && styles.followUpSend)} onPointerDown={event => { isTouchSubmissionRef.current = event.pointerType === 'touch'; if (isTouchSubmissionRef.current) { event.preventDefault(); submit(); } }} onClick={event => { if (isTouchSubmissionRef.current && event.detail > 0) event.preventDefault(); }}>{followUpAction}<ArrowUp size={followUpAction ? 16 : 22} strokeWidth={2.2} aria-hidden="true" /></motion.button>}</div>}
+        : <span key="send" {...stylex.props(styles.sendTarget)}>
+          <motion.button type="submit" id="send" aria-label={submitLabel} title={submitLabel} disabled={!canSubmit} whileTap={shouldReduceMotion ? undefined : { scale: .88 }} {...stylex.props(styles.send, followUpAction && styles.followUpSend)} onPointerDown={event => { isTouchSubmissionRef.current = event.pointerType === 'touch'; if (isTouchSubmissionRef.current) { event.preventDefault(); submit(); } }} onClick={event => { if (isTouchSubmissionRef.current && event.detail > 0) event.preventDefault(); }}>{followUpAction}<ArrowUp size={followUpAction ? 16 : 22} strokeWidth={2.2} aria-hidden="true" /></motion.button>
+          {sendHaptics && canSubmit && !chat.isSending && !followUpAction && <SendHapticTarget onTap={() => {
+            isTouchSubmissionRef.current = true;
+            submit();
+          }} />}
+        </span>}</div>}
       <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/gif,image/webp,image/avif,image/heic,image/heif,.heic,.heif,application/pdf,video/mp4,video/quicktime,video/webm,text/*,.md,.json,.xml,.yaml,.yml,.toml,.js,.jsx,.ts,.tsx,.py,.rb,.go,.rs,.java,.kt,.c,.cc,.cpp,.h,.hpp,.docx,.xlsx,.pptx" multiple hidden onChange={event => { void addFiles([...event.target.files || []]); event.target.value = ''; }} />
       <input ref={element => { folderInput.current = element; element?.setAttribute('webkitdirectory', ''); }} type="file" multiple hidden onChange={event => { void addFiles([...event.target.files || []]); event.target.value = ''; }} />
     </form>
@@ -278,6 +285,39 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
       <ContextPicker request={chat.request} sessionId={chat.sessionId} onSelect={addContext} onChooseFiles={() => fileInput.current?.click()} onChooseFolder={() => folderInput.current?.click()} onClose={() => setAddingContext(false)} />
     </Suspense>}</AnimatePresence>
   </footer>;
+}
+
+function SendHapticTarget({ onTap }: { onTap: () => void }) {
+  const start = useRef<{ id: number; x: number; y: number }>(undefined);
+  const tapped = useRef(false);
+  function isNearStart(touch: { identifier: number; clientX: number; clientY: number } | undefined) {
+    const origin = start.current;
+    return !!touch && !!origin && touch.identifier === origin.id
+      && Math.hypot(touch.clientX - origin.x, touch.clientY - origin.y) <= TAP_SLOP;
+  }
+
+  // The real button remains available to keyboard and assistive technology.
+  // Let WebKit finish the native switch toggle before submitting a touch tap.
+  return <input type="checkbox" aria-hidden="true" tabIndex={-1} ref={element => element?.setAttribute('switch', '')}
+    {...stylex.props(styles.sendHapticTarget)}
+    onMouseDown={event => event.preventDefault()}
+    onClick={event => { if (!event.nativeEvent.isTrusted) tapped.current = false; }}
+    onTouchStart={event => {
+      tapped.current = false;
+      const touch = event.touches.length === 1 ? event.touches[0] : undefined;
+      start.current = touch && { id: touch.identifier, x: touch.clientX, y: touch.clientY };
+    }}
+    onTouchMove={event => { if (!isNearStart(event.touches[0])) start.current = undefined; }}
+    onTouchEnd={event => {
+      tapped.current = !event.touches.length && isNearStart(event.changedTouches[0]);
+      start.current = undefined;
+    }}
+    onTouchCancel={() => { start.current = undefined; tapped.current = false; }}
+    onInput={event => {
+      const shouldSend = tapped.current && event.nativeEvent.isTrusted;
+      tapped.current = false;
+      if (shouldSend) onTap();
+    }} />;
 }
 
 function RecordingMeter({ startedAt, analyser }: { startedAt: number; analyser?: AnalyserNode }) {
@@ -350,6 +390,8 @@ const styles = stylex.create({
   dictationStatus: { color: tokens.muted, fontSize: '.8125rem' },
   dictationWarning: { order: -1, display: 'flex', gridColumn: '1 / -1', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 10, gap: 6, color: tokens.danger, fontSize: '.8125rem', overflowWrap: 'anywhere' },
   stop: { width: 38, height: 38, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderStyle: 'solid', borderColor: tokens.primary, backgroundColor: tokens.primary, color: tokens.primaryForeground, flexShrink: 0 },
+  sendTarget: { position: 'relative', display: 'flex', flexShrink: 0 },
+  sendHapticTarget: { display: 'none', '@media (pointer: coarse)': { display: 'block' }, position: 'absolute', inset: 0, width: '100%', height: '100%', margin: 0, opacity: 0, appearance: 'auto', clipPath: 'circle(50%)', touchAction: 'manipulation' },
   send: { width: 38, height: 38, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', borderWidth: 0, backgroundColor: tokens.primary, color: tokens.primaryForeground, flexShrink: 0 },
   followUpSend: { width: 'auto', minWidth: 68, padding: '0 10px', borderRadius: 20, gap: 4, fontSize: '.8125rem', fontWeight: 650 },
   attachments: { order: -2, gridColumn: '1 / -1', display: 'flex', gap: 10, overflowX: 'auto', padding: '0 10px 10px', maxWidth: '100%', minWidth: 0 },

@@ -44,6 +44,7 @@ const DRAWER_ONSCREEN = 'translate3d(0%, 0, 0)';
 const HORIZONTAL_GESTURE_RATIO = 1.25;
 const MOBILE_LAYOUT_QUERY = '(max-width: 820px)';
 const DRAFTS_STORAGE_KEY = 'asideRelayDrafts';
+const SEND_HAPTICS_STORAGE_KEY = 'asideRelaySendHaptics';
 const INCOGNITO_DRAFT_PREFIX = ':incognito:';
 type Panel = 'settings' | 'browser' | 'workspace' | 'files';
 const panelsByPath: Record<string, Panel | undefined> = { '/settings': 'settings', '/tabs': 'browser', '/workspace': 'workspace', '/files': 'files' };
@@ -59,6 +60,13 @@ function loadDrafts(): Record<string, string> {
     }
   } catch { /* Drafts still work in memory when storage is unavailable. */ }
   return {};
+}
+
+function loadSendHaptics(): boolean | undefined {
+  const isIPhone = navigator.platform === 'iPhone' || /\biPhone\b/.test(navigator.userAgent);
+  if (!isIPhone || !('switch' in HTMLInputElement.prototype)) return undefined;
+  try { return localStorage.getItem(SEND_HAPTICS_STORAGE_KEY) === 'on'; }
+  catch { return false; }
 }
 
 export function App() {
@@ -81,6 +89,7 @@ export function App() {
   const [themeMode, setThemeMode] = useState(loadThemeMode);
   const [appearance, setAppearance] = useState(loadAppearance);
   const [textSize, setTextSize] = useState(loadTextSize);
+  const [sendHaptics, setSendHaptics] = useState(loadSendHaptics);
   const [announcement, setAnnouncement] = useState('');
   const announcedRunRef = useRef({ sessionId: chat.sessionId, isRunning: false });
   const [isDrawer, setDrawer] = useState(false);
@@ -385,12 +394,16 @@ export function App() {
       </div>
       {isMobileLayout && browserPreview}
       {chat.isReady && !chat.isOpening && !chat.authError && <SessionWorkspace chat={chat} notify={notify} onOpenSession={openSession} onOutputs={() => openPanel('files')} onStateChange={setWorkspaceState} />}
-      <Composer runOptions={runOptions} chat={chat} onBrowser={() => openPanel('browser')} draft={draft} draftKey={draftKey} setDraft={setDraft} revision={revision} notify={notify} textSize={textSize} uiFont={appearance.uiFont} keyboardSize={keyboardSize} />
+      <Composer runOptions={runOptions} chat={chat} onBrowser={() => openPanel('browser')} draft={draft} draftKey={draftKey} setDraft={setDraft} revision={revision} notify={notify} textSize={textSize} uiFont={appearance.uiFont} keyboardSize={keyboardSize} sendHaptics={sendHaptics} />
     </main>
     {isDrawer && <Drawer onClose={() => { setMenuSession(undefined); setDrawer(false); }}><Sidebar chat={chat} drafts={drafts} metadata={sidebarMetadata} isDrawer onClose={() => { setMenuSession(undefined); setDrawer(false); }} onNew={newChat} onNewIncognito={newIncognitoChat} onOpen={openSession} onSettings={() => openPanel('settings')} onBrowser={() => openPanel('browser')} onMenu={setMenuSession} /></Drawer>}
     <AnimatePresence mode="wait">
       {panel === 'settings' ? <Dialog key="settings" title="Settings" onClose={closePanel}>
-        <Settings chat={chat} notifications={notifications} notify={notify} isDarkMode={theme === 'dark'} onThemeToggle={() => changeThemeMode(theme === 'light' ? 'dark' : 'light')} themeMode={themeMode} onThemeModeChange={changeThemeMode} appearance={appearance} onAppearanceChange={changeAppearance} textSize={textSize} onTextSizeChange={changeTextSize} onWorkspace={() => openPanel('workspace')} />
+        <Settings chat={chat} notifications={notifications} notify={notify} isDarkMode={theme === 'dark'} onThemeToggle={() => changeThemeMode(theme === 'light' ? 'dark' : 'light')} themeMode={themeMode} onThemeModeChange={changeThemeMode} appearance={appearance} onAppearanceChange={changeAppearance} textSize={textSize} onTextSizeChange={changeTextSize} onWorkspace={() => openPanel('workspace')} sendHaptics={sendHaptics} onSendHapticsChange={enabled => {
+          setSendHaptics(enabled);
+          try { localStorage.setItem(SEND_HAPTICS_STORAGE_KEY, enabled ? 'on' : 'off'); }
+          catch { /* Keep the preference for this page when storage is unavailable. */ }
+        }} />
       </Dialog> : panel === 'browser' ? <Sheet key={`browser:${chat.sessionId ?? "new"}:${browserTarget ?? "all"}`} title="Browser" isWide onClose={closePanel}>
         <Suspense fallback={<PanelLoading>Loading browser…</PanelLoading>}>
           <BrowserPanel initialTargetId={browserTarget} sessionId={chat.sessionId} request={chat.request} notify={notify} onClose={closePanel} onStart={prompt => {
