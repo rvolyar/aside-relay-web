@@ -75,7 +75,7 @@ const denied = () => { throw Error('Aside Vault blocks page evaluation'); };
 const record = name => (...args) => calls.push([name, ...args]);
 const page = {
   evaluate: denied, title: denied, url: () => 'https://test.invalid/form',
-  viewportSize: () => null,
+  viewportSize: () => null, refreshViewportSize: denied,
   mouse: { click: record('click'), move: record('move'), wheel: record('wheel') },
   keyboard: { insertText: record('type'), press: record('key') },
 };

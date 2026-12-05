@@ -109,7 +109,8 @@ async def list_tabs(force: bool = False, session_id: str | None = None, *, show_
   const byId = new Map(ct.map(tab => [String(tab.id), tab]));
   const merged = bt.map(t => {
     const exact = t.id == null ? undefined : byId.get(String(t.id));
-    const c = exact || ct.find(c => c.url === t.url && c.windowId === t.windowId);
+    const matches = exact ? [] : ct.filter(c => c.url === t.url && c.windowId === t.windowId);
+    const c = exact || matches[0];
     return {
       targetId: t.targetId,
       title: c?.title?.trim() || t.title || '',
@@ -118,7 +119,7 @@ async def list_tabs(force: bool = False, session_id: str | None = None, *, show_
       active: !!t.active,
       windowId: t.windowId,
       index: c ? c.index : null,
-      chromeId: exact?.id ?? null,
+      chromeId: (exact || (matches.length === 1 ? matches[0] : undefined))?.id ?? null,
       loaded: c ? (c.status !== 'unloaded' && !c.discarded) : null,
       status: c ? c.status : null,
       lastAccessed: c ? (c.lastAccessed || null) : null,   // 마지막 활성 시각(ms) — 최근 사용 정렬용
@@ -359,9 +360,12 @@ async def control_tab(target_id: str, action: str, *, session_id: str | None = N
     # Aside Vault blocks page evaluation on filled forms. Use browser-owned
     # viewport and tab metadata for controls, without reading the document.
     viewport_code = """
-        viewport = typeof pg.viewportSize === 'function' ? await pg.viewportSize() : null;
         const hasSize = size => Number.isFinite(size?.width) && size.width > 0
           && Number.isFinite(size?.height) && size.height > 0;
+        if (typeof pg.refreshViewportSize === 'function') {
+          try { viewport = await pg.refreshViewportSize(); } catch {}
+        }
+        if (!hasSize(viewport) && typeof pg.viewportSize === 'function') viewport = await pg.viewportSize();
         if (!hasSize(viewport)) {
           const tab = await readTab();
           viewport = hasSize(tab) ? { width: tab.width, height: tab.height } : null;
