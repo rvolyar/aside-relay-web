@@ -17,6 +17,8 @@ const STATUS_MESSAGES: Record<number, string> = {
 
 const SAFE_ERROR_MESSAGES = [
   BROWSER_CONNECTION_MESSAGE,
+  'Aside Vault is protecting this tab. Continue in Aside on your Mac.',
+  'Aside could not complete the browser action. Please try again.',
   GENERIC_ERROR_MESSAGE,
   'This queued message is already being sent',
   'Queued message not found',

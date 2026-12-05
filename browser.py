@@ -106,8 +106,10 @@ async def list_tabs(force: bool = False, session_id: str | None = None, *, show_
         code = """
   const bt = await listBrowserTabs();
   const ct = await chrome.tabs.query({});
+  const byId = new Map(ct.map(tab => [String(tab.id), tab]));
   const merged = bt.map(t => {
-    const c = ct.find(c => c.id === t.id) || ct.find(c => c.url === t.url && c.windowId === t.windowId);
+    const exact = t.id == null ? undefined : byId.get(String(t.id));
+    const c = exact || ct.find(c => c.url === t.url && c.windowId === t.windowId);
     return {
       targetId: t.targetId,
       title: c?.title?.trim() || t.title || '',
@@ -116,7 +118,7 @@ async def list_tabs(force: bool = False, session_id: str | None = None, *, show_
       active: !!t.active,
       windowId: t.windowId,
       index: c ? c.index : null,
-      chromeId: c ? c.id : null,
+      chromeId: exact?.id ?? null,
       loaded: c ? (c.status !== 'unloaded' && !c.discarded) : null,
       status: c ? c.status : null,
       lastAccessed: c ? (c.lastAccessed || null) : null,   // 마지막 활성 시각(ms) — 최근 사용 정렬용
@@ -349,15 +351,29 @@ async def control_tab(target_id: str, action: str, *, session_id: str | None = N
     Pointer coordinates are normalized to the page viewport so the phone preview
     remains accurate when its rendered size differs from the desktop tab.
     """
-    await _require_awake(target_id, session_id, show_all=show_all)
+    global _tabs_cache
+    tab = await _require_awake(target_id, session_id, show_all=show_all)
+    chrome_id = tab.get("chromeId")
+    if type(chrome_id) is not int:
+        chrome_id = None
+    # Aside Vault blocks page evaluation on filled forms. Use browser-owned
+    # viewport and tab metadata for controls, without reading the document.
+    viewport_code = """
+        viewport = typeof pg.viewportSize === 'function' ? await pg.viewportSize() : null;
+        const hasSize = size => Number.isFinite(size?.width) && size.width > 0
+          && Number.isFinite(size?.height) && size.height > 0;
+        if (!hasSize(viewport)) {
+          const tab = await readTab();
+          viewport = hasSize(tab) ? { width: tab.width, height: tab.height } : null;
+        }
+        if (!hasSize(viewport)) throw new Error('Browser preview size is unavailable.');
+    """
     if action == "click":
-        action_code = f"""
-          const viewport = await pg.evaluate(() => ({{ width: innerWidth, height: innerHeight }}));
+        action_code = viewport_code + f"""
           await pg.mouse.click(viewport.width * {json.dumps(x)}, viewport.height * {json.dumps(y)});
         """
     elif action == "scroll":
-        action_code = f"""
-          const viewport = await pg.evaluate(() => ({{ width: innerWidth, height: innerHeight }}));
+        action_code = viewport_code + f"""
           await pg.mouse.move(viewport.width * {json.dumps(x)}, viewport.height * {json.dumps(y)});
           await pg.mouse.wheel({int(delta_x)}, {int(delta_y)});
         """
@@ -377,16 +393,25 @@ async def control_tab(target_id: str, action: str, *, session_id: str | None = N
         raise ValueError("Unsupported browser action.")
     code = _ATTACH + f"""
   const pg = await __attach({_jsq(target_id)});
+  const chromeId = {json.dumps(chrome_id)};
+  const readTab = async () => {{
+    if (chromeId === null) return null;
+    try {{
+      const tab = await chrome.tabs.get(chromeId);
+      return tab?.id === chromeId ? tab : null;
+    }} catch {{ return null; }}
+  }};
+  let viewport = null;
   {action_code}
-  const state = await pg.evaluate(() => ({{
-    title: document.title.trim(),
-    viewport: {{ width: innerWidth, height: innerHeight }},
-  }}));
-  console.log(JSON.stringify({{ ok: true, url: pg.url(), ...state }}));
+  const tab = await readTab();
+  const url = pg.url();
+  const cachedTitle = url === {_jsq(tab.get('url', ''))} ? {_jsq(tab.get('title', '') or '')} : '';
+  const title = (typeof tab?.title === 'string' ? tab.title.trim() : '') || cachedTitle;
+  console.log(JSON.stringify({{ ok: true, url, title, viewport }}));
 """
     out = await mcp.repl_json(code, title="Controlling browser tab", timeout=45)
     if action in {"back", "forward", "reload", "navigate"}:
-        await list_tabs(force=True, session_id=session_id, show_all=show_all)
+        _tabs_cache = None
     return out
 
 

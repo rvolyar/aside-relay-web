@@ -81,3 +81,13 @@ test('known HTTP and network failures become concise actionable messages', () =>
   assert.equal(formatRequestError({ message: 'Failed to fetch' }), 'Check your connection and try again.')
   assert.equal(formatRequestError({ message: 'session abc is already running' }), 'This conversation is already running.')
 })
+
+test('the browser shows safe browser-action errors from Relay', () => {
+  for (const message of [
+    'Aside Vault is protecting this tab. Continue in Aside on your Mac.',
+    'Aside could not complete the browser action. Please try again.',
+  ]) {
+    const formatted = formatRequestError({ status: 502, message })
+    assert.equal(formatRequestError({ message: formatted }), message)
+  }
+})

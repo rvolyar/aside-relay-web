@@ -5,6 +5,7 @@ from tests.backend import support
 
 import browser
 import native_browser
+from mcp_client import ReplError
 
 
 class NativeBrowserTests(support.IsolatedBackendTest):
@@ -47,6 +48,28 @@ class NativeBrowserTests(support.IsolatedBackendTest):
                         response = await client.post('/api/native/browser/tabs/tab-1/control', json=payload)
                         self.assertEqual(response.status_code, 400)
         control.assert_not_awaited()
+
+    async def test_browser_errors_remain_private_and_explain_when_vault_blocks_control(self):
+        examples = (
+            (
+                "Page evaluation is unavailable while a tab contains values filled by Aside Vault. Use page snapshots and locators.",
+                "Aside Vault is protecting this tab. Continue in Aside on your Mac.",
+            ),
+            (
+                "Aside Browser profile is not connected to the daemon.",
+                "Connect the Aside browser on your Mac, then try again.",
+            ),
+            ("Detached target", "Aside could not complete the browser action. Please try again."),
+        )
+        async with support.api_client() as client:
+            for raw, detail in examples:
+                with self.subTest(detail=detail), patch(
+                    "native_browser.browser.control_tab",
+                    new=AsyncMock(side_effect=ReplError(raw + " [private test diagnostic]")),
+                ):
+                    response = await client.post("/api/native/browser/tabs/tab-1/control", json={"action": "reload"})
+                    self.assertEqual(response.status_code, 502)
+                    self.assertEqual(response.json(), {"error": "repl_error", "detail": detail})
 
     async def test_library_validates_kind_limit_and_preserves_search_scope(self):
         library = AsyncMock(return_value={"items": []})

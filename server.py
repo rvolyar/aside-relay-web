@@ -247,8 +247,13 @@ async def _tab_missing_handler(_request: Request, exc: browser.TabNotFound):
 @app.exception_handler(ReplError)
 async def _repl_error_handler(_request: Request, exc: ReplError):
     log.error("browser REPL failed: %s", exc)
-    return JSONResponse({"error": "repl_error", "detail": runner.safe_run_error(exc)},
-                        status_code=502)
+    if "page evaluation is unavailable while a tab contains values filled by aside vault" in str(exc).lower():
+        detail = "Aside Vault is protecting this tab. Continue in Aside on your Mac."
+    elif runner.safe_run_error(exc) == runner.BROWSER_DISCONNECTED_MESSAGE:
+        detail = runner.BROWSER_DISCONNECTED_MESSAGE
+    else:
+        detail = "Aside could not complete the browser action. Please try again."
+    return JSONResponse({"error": "repl_error", "detail": detail}, status_code=502)
 
 
 # ------------------------------------------------------------------ 수명주기
