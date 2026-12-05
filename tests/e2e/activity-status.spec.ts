@@ -9,6 +9,27 @@ const WEB_ACTION_TITLE = 'Read browser reference';
 const WEB_PAGE_TITLE = 'Browser Reference';
 const WEB_PAGE_URL = 'https://example.com/browser';
 
+test('Computer Use policy blocks explain what to do without offering an approval', async ({ page, mockAside }) => {
+  const error = "Error: Error: App access to Calendar was blocked by this task's permission policy, not denied by the user. Don't retry or work around it.";
+  const now = Date.now();
+  mockAside.messages.set(SESSION_A, [
+    { seq: 0, ts: now, role: 'user', blocks: [{ type: 'text', text: 'Check Calendar' }] },
+    { seq: 1, ts: now + 1, role: 'assistant', blocks: [{ type: 'toolCall', id: 'calendar-action', name: 'repl', args: { title: 'Open Calendar' } }] },
+    Object.assign({ seq: 2, ts: now + 2, role: 'toolResult' as const, blocks: [{ type: 'text', text: error }] },
+      { toolName: 'repl', toolCallId: 'calendar-action', isError: true }),
+    { seq: 3, ts: now + 3, role: 'assistant', blocks: [{ type: 'text', text: 'Calendar access is unavailable.' }] },
+  ]);
+  await page.goto(`/c/${SESSION_A}`);
+  const summary = page.getByText('Calendar access blocked', { exact: true });
+  await expect(summary).toBeVisible();
+  await summary.click();
+  const activity = page.getByRole('region', { name: 'Open Calendar' });
+  await expect(activity.getByText('Blocked by policy', { exact: true })).toBeVisible();
+  await expect(activity.getByText(/Start the task in Aside on your Mac and choose Allow for this task/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /^(Allow|Deny)$/ })).toHaveCount(0);
+  expect(mockAside.calls.filter(call => call.path.endsWith('/command'))).toHaveLength(0);
+});
+
 async function conversations(page: Page) {
   const open = page.getByRole('button', { name: 'Open conversations' });
   if (await open.isVisible()) await open.click();

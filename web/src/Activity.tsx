@@ -1,7 +1,7 @@
 import { DiffView } from './LazyDiffView';
 import { looksLikeDiff } from './diff';
 import * as stylex from '@stylexjs/stylex';
-import { ChevronDown, ChevronRight, CodeXml, ExternalLink, File, FilePenLine, Globe, History, ListTodo, NotebookPen, Search, Terminal } from 'lucide-react';
+import { ChevronDown, ChevronRight, CodeXml, ExternalLink, File, FilePenLine, Globe, History, ListTodo, NotebookPen, Search, ShieldAlert, Terminal } from 'lucide-react';
 import type { ChatMessage, ToolCallBlock } from './types';
 import { isRecord } from './responses';
 import { SubagentIcon, subagentColors, type SubagentColor } from './SubagentIcon';
@@ -35,6 +35,7 @@ export function Activity({ messages, results, onZoom, expanded, onExpandedChange
   const calls = messages.flatMap(message => message.blocks.flatMap((block, index) => block.type === 'toolCall' ? [{ block, key: `${message.seq}-${index}`, result: block.id ? results.get(block.id) : undefined }] : []));
   const notes = messages.flatMap(message => message.blocks.flatMap((block, index) => block.type === 'thinking' && block.text.trim() ? [{ text: block.text, key: `${message.seq}-${index}` }] : []));
   const standalone = messages.filter(message => message.role === 'toolResult' || message.role === 'system');
+  const blockedApp = calls.map(call => call.result).concat(standalone).map(blockedComputerApp).find(Boolean);
   const rootId = 'activity-' + messages[0].seq;
   const agentColors = subagentColors(agentIds);
   const kinds = calls.map(call => toolKind(call.block.name ?? ''));
@@ -47,7 +48,11 @@ export function Activity({ messages, results, onZoom, expanded, onExpandedChange
   });
   const singleArgs = calls.length === 1 && isRecord(calls[0].block.args) ? calls[0].block.args : undefined;
   const summary = typeof singleArgs?.title === 'string' && singleArgs.title.trim() ? singleArgs.title : labels.slice(0, SUMMARY_LABEL_LIMIT).map((label, index) => index ? label.charAt(0).toLowerCase() + label.slice(1) : label).join(', ') + (labels.length > SUMMARY_LABEL_LIMIT ? ` +${labels.length - SUMMARY_LABEL_LIMIT} more` : '') || 'Activity';
-  return <details open={expanded[rootId] ?? false} onToggle={event => { if (event.target === event.currentTarget) onExpandedChange(rootId, event.currentTarget.open); }} {...stylex.props(styles.activity)}><summary {...stylex.props(styles.summary)}><ToolIcon name={calls[0]?.block.name ?? standalone[0]?.toolName ?? ''} /><span>{summary}</span>{expanded[rootId] ? <ChevronDown size={14} strokeWidth={ICON_STROKE} aria-hidden="true" /> : <ChevronRight size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />}</summary>
+  return <details open={expanded[rootId] ?? false} onToggle={event => { if (event.target === event.currentTarget) onExpandedChange(rootId, event.currentTarget.open); }} {...stylex.props(styles.activity)}><summary {...stylex.props(styles.summary)}>
+    {blockedApp ? <ShieldAlert size={18} strokeWidth={ICON_STROKE} aria-hidden="true" {...stylex.props(styles.blockedIcon)} /> : <ToolIcon name={calls[0]?.block.name ?? standalone[0]?.toolName ?? ''} />}
+    <span>{blockedApp ? `${blockedApp} access blocked` : summary}</span>
+    {expanded[rootId] ? <ChevronDown size={14} strokeWidth={ICON_STROKE} aria-hidden="true" /> : <ChevronRight size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />}
+  </summary>
     {expanded[rootId] && <div {...stylex.props(styles.body)}>
       {notes.map(note => <details key={note.key} open={expanded[note.key] ?? false} onToggle={event => onExpandedChange(note.key, event.currentTarget.open)} {...stylex.props(styles.notes)}><summary {...stylex.props(styles.summary)}><ChevronRight size={14} aria-hidden="true" />Notes</summary><p {...stylex.props(styles.description)}>{note.text}</p></details>)}
       {calls.map(call => <Action key={call.key} call={call.block} result={call.result} onZoom={onZoom} isExpanded={expanded[call.key] ?? false} onExpandedChange={isOpen => onExpandedChange(call.key, isOpen)} onOpenSession={onOpenSession} agentColors={agentColors} />)}
@@ -65,12 +70,13 @@ function Action({ call, result, onZoom, isExpanded, onExpandedChange, onOpenSess
   const fileMatch = filePath?.match(/^\/Users\/[^/]+\/\.aside\/u\/\d+\/sessions\/[^/]+_([^/]+)\/(.+)$/);
   const fileUrl = fileMatch ? `/api/sessions/${encodeURIComponent(fileMatch[1])}/file/${fileMatch[2].split('/').map(encodeURIComponent).join('/')}` : undefined;
   const rawOutput = result?.blocks.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n').trim() ?? '';
+  const blockedApp = blockedComputerApp(result);
   const hasDiff = looksLikeDiff(rawOutput);
   const output = normalizeToolOutput(rawOutput);
   const model = isSubagent ? rawOutput.match(/^model:\s*(.+)$/m)?.[1] : undefined;
   const childSessionId = isSubagent ? getString(args, 'session_id', 'task_id') ?? rawOutput.match(/^(?:session_id|task_id):\s*([A-Za-z0-9_-]+)/m)?.[1] : undefined;
   const isSkipped = /\b(?:was skipped|not a completed search)\b/i.test(output);
-  const status = result?.isError ? 'Failed' : isSkipped ? 'Unavailable' : result?.role === 'system' ? 'Notice' : isSubagent && args?.action === 'spawn' ? 'Started' : result ? 'Completed' : 'Started';
+  const status = blockedApp ? 'Blocked by policy' : result?.isError ? 'Failed' : isSkipped ? 'Unavailable' : result?.role === 'system' ? 'Notice' : isSubagent && args?.action === 'spawn' ? 'Started' : result ? 'Completed' : 'Started';
   const page = output.match(/(?:^|\n)[+-]?\s*-\s*title:\s*"([^"\n]+)"\s*\[url=(https?:\/\/[^\]]+)\]/) ?? output.match(/→\s*([^\n]+?)\s*\((https?:\/\/[^\s)]+)\)/);
   const pageUrl = page && URL.canParse(page[2]) ? new URL(page[2]) : undefined;
   const queries = Array.isArray(args?.queries) ? args.queries.filter((query): query is string => typeof query === 'string') : typeof args?.query === 'string' ? [args.query] : [];
@@ -104,6 +110,7 @@ function Action({ call, result, onZoom, isExpanded, onExpandedChange, onOpenSess
   </section>;
 
   function describeResult() {
+    if (blockedApp) return `Aside’s Computer Use policy blocked access to ${blockedApp} before an approval could open. Start the task in Aside on your Mac and choose Allow for this task if prompted.`;
     if (result?.isError) return /RefStaleError/.test(output) ? 'The page changed before this action could finish.' : lines[0]?.replace(/^Error:\s*/, '');
     if (isSkipped) return output.split(/(?<=[.!?])\s/)[0];
     if (isSubagent && args?.action === 'spawn') return;
@@ -114,6 +121,15 @@ function Action({ call, result, onZoom, isExpanded, onExpandedChange, onOpenSess
     if (isSnapshot) return 'Page inspected.';
     if (page) return;
     return lines.filter(line => !/^[\[\]{}]/.test(line)).slice(0, 3).join('\n');
+  }
+}
+
+function blockedComputerApp(result: ChatMessage | undefined) {
+  if (result?.role !== 'toolResult' || !result.isError || result.toolName !== 'repl') return;
+  for (const block of result.blocks) {
+    if (block.type !== 'text') continue;
+    const match = block.text.match(/^(?:Error:\s*)+App access to ([^\r\n]{1,100}) was blocked by this task's permission policy, not denied by the user\./m);
+    if (match) return match[1];
   }
 }
 
@@ -135,6 +151,7 @@ const styles = stylex.create({
   action: { position: 'relative', minWidth: 0, padding: '8px 0' },
   branch: { position: 'absolute', left: -19, top: 0, width: 13, height: 18, borderLeftWidth: 1, borderBottomWidth: 1, borderStyle: 'solid', borderTopWidth: 0, borderRightWidth: 0, borderColor: tokens.border, borderBottomLeftRadius: 9, pointerEvents: 'none' },
   icon: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 18, height: 20, flexShrink: 0, color: tokens.muted },
+  blockedIcon: { flexShrink: 0, color: tokens.danger },
   agentIcon: { color: tokens.primary },
   heading: { display: 'flex', alignItems: 'flex-start', gap: 7, minWidth: 0, lineHeight: 1.5 },
   title: { flex: 1, minWidth: 0, color: tokens.text, fontSize: '0.8125rem', fontWeight: 550, overflowWrap: 'anywhere' },
