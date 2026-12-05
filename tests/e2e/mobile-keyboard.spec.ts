@@ -87,18 +87,25 @@ test('the phone transcript scrolls behind the transparent controls and ends abov
   const agent = page.getByRole('button', { name: /^Open agents/ });
   const draft = page.getByRole('textbox', { name: 'Message' });
   const scrollBottom = async () => { const box = (await scroller.boundingBox())!; return box.y + box.height; };
-  await expect(agent).toHaveText(/8 agents/);
-  await expect.poll(scrollBottom).toBeCloseTo(screen.height, 0);
-  await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(3);
-  const latestBox = (await scroller.getByText(latest).boundingBox())!;
-  const dockBounds = (await dock.boundingBox())!;
-  expect(latestBox.y + latestBox.height).toBeLessThanOrEqual(dockBounds.y);
-  await expect(page.locator('#composer')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-
-  await scroller.evaluate(el => {
+  const bottomGap = () => scroller.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
+  const expectLatestAboveDock = async () => {
+    await expect.poll(bottomGap).toBeLessThanOrEqual(3);
+    const latestBox = (await scroller.getByText(latest).boundingBox())!;
+    const dockBounds = (await dock.boundingBox())!;
+    expect(latestBox.y + latestBox.height).toBeLessThanOrEqual(dockBounds.y);
+    return dockBounds;
+  };
+  const readOlderMessages = () => scroller.evaluate(el => {
     el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -200 }));
     el.scrollTop -= 240;
   });
+  await expect(agent).toHaveText(/8 agents/);
+  await expect(page.getByRole('region', { name: 'Browser preview' })).toBeVisible();
+  await expect.poll(scrollBottom).toBeCloseTo(screen.height, 0);
+  const dockBounds = await expectLatestAboveDock();
+  await expect(page.locator('#composer')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+
+  await readOlderMessages();
   const arrow = page.getByRole('button', { name: 'Scroll to latest message' });
   await expect(arrow).toBeVisible();
   await expect.poll(async () => { const box = (await arrow.boundingBox())!; return box.y + box.height; }).toBeLessThanOrEqual(dockBounds.y);
@@ -114,13 +121,33 @@ test('the phone transcript scrolls behind the transparent controls and ends abov
   await details.getByRole('button', { name: 'Close' }).tap();
   await expect(details).toBeHidden();
   await arrow.tap();
-  await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(3);
+  await expect.poll(bottomGap).toBeLessThanOrEqual(3);
   await draft.tap();
   const keyboard = { width: screen.width, height: screen.height - 290, offsetTop: 0, innerHeight: screen.height, layoutHeight: screen.height };
   await setViewport(page, keyboard);
   await expectKeyboardLayout(page, 0, keyboard.height);
-  await expect.poll(scrollBottom).toBeLessThan(keyboard.height);
+  await expect.poll(scrollBottom).toBeCloseTo(keyboard.height, 0);
+  await expectLatestAboveDock();
+  await expect(page.locator('#composer')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  const activity = dock.getByRole('button', { name: /Activity, 8 agents/ });
+  await expect(activity).toBeInViewport({ ratio: 1 });
+
+  await draft.fill('Keep this while I read earlier messages');
+  const keyboardDock = await expectLatestAboveDock();
+  await readOlderMessages();
+  await expect.poll(bottomGap).toBeGreaterThan(100);
+  await expect(arrow).toBeVisible();
+  await expect.poll(async () => { const box = (await arrow.boundingBox())!; return box.y + box.height; }).toBeLessThanOrEqual(keyboardDock.y);
+  await expect.poll(() => activity.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return !!document.elementFromPoint(28, box.y + box.height / 2)?.closest('#chatScroll article');
+  })).toBe(true);
+  await testInfo.attach('conversation behind the keyboard-open dock', { body: await page.screenshot(), contentType: 'image/png' });
+
+  await arrow.tap();
+  await expectLatestAboveDock();
   await expect(draft).toBeFocused();
+  await expect(draft).toHaveValue('Keep this while I read earlier messages');
 });
 
 test('opening and revisiting a conversation shows its latest reply without focusing its draft', async ({ page, mockAside }) => {

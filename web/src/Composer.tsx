@@ -375,7 +375,7 @@ const styles = stylex.create({
   keyboardFooter: { paddingTop: 3, paddingLeft: 'max(12px, env(safe-area-inset-left))', paddingRight: 'max(12px, env(safe-area-inset-right))' },
   tools: { display: 'var(--composer-tools-display, none)', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 10, minWidth: 0, pointerEvents: 'auto' },
   newChatTools: { display: 'flex' },
-  keyboardTools: { display: 'flex', gap: 6, marginBottom: 5 },
+  keyboardTools: { display: 'flex', gap: 6, width: 'fit-content', maxWidth: '100%', marginInline: 'auto', marginBottom: 5 },
   activitySlot: { display: { default: 'flex', ':empty': 'none' }, flexShrink: 0 },
   browserWhenComposerActive: { display: 'var(--composer-tools-display, none)' },
   composer: { display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr) auto', alignItems: 'center', width: '100%', maxWidth: 736, margin: '0 auto', borderRadius: 30, padding: '2px 4px', minWidth: 0, pointerEvents: 'auto' },

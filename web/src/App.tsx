@@ -133,7 +133,7 @@ export function App() {
   const transcriptRef = useRef<HTMLDivElement>(null);
   const dockRef = useRef<HTMLDivElement>(null);
   const hasTranscript = chat.messages.length > 0 || chat.pendingPrompt !== undefined || chat.isRunning || !!chat.liveAssistant?.text;
-  const hasFloatingDock = isMobileLayout && keyboardSize === 'closed' && hasTranscript && !chat.authError;
+  const hasFloatingDock = isMobileLayout && hasTranscript && !chat.authError;
   const effectiveFilesSessionId = filesSessionId ?? chat.sessionId;
   const sessionTitle = chat.sessions.find(session => session.id === chat.sessionId)?.title || (chat.sessionId ? 'Conversation' : 'New chat');
   const toasts = [...chat.toasts, ...localToasts].sort((first, second) => first.createdAt - second.createdAt);
