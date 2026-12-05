@@ -292,7 +292,7 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
   chat: UseChat; listRef: RefObject<VirtuosoHandle | null>; onAtBottomChange: (isAtBottom: boolean) => void; notify: (text: string, kind?: 'success' | 'error') => void; onZoom: (src: string) => void;
   onOpenSession: (sessionId: string) => void;
   onComposeContext: (context: { messageId: string; text: string }) => void;
-  onAskSidechat: (context: { messageId: string; text: string }) => void;
+  onAskSidechat?: (context: { messageId: string; text: string }) => void;
   agentIds?: string[];
   stabilizeScroll: boolean;
   showJump: boolean;

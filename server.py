@@ -587,14 +587,19 @@ async def api_delete_session(session_id: str):
 @app.get("/api/sessions/{session_id}/messages", dependencies=[Auth])
 async def api_messages(session_id: str, tail: int = Query(400, ge=1, le=5000),
                        before: int | None = Query(None, ge=0)):
-    msgs, offset = await sessions.read_chat_messages(session_id, tail=tail + 1, before=before)
+    (msgs, offset), runtime = await asyncio.gather(
+        sessions.read_chat_messages(session_id, tail=tail + 1, before=before),
+        sessions.session_runtime(session_id),
+    )
+    run = runner.get_run(session_id)
     return {
         "sessionId": session_id,
         "messages": msgs[-tail:],
         "hasOlder": len(msgs) > tail,
         "offset": offset,
         "nextSeq": (msgs[-1]["seq"] + 1) if msgs else 0,
-        "running": await _is_running(session_id),
+        "running": bool(run and run.running) or runtime.get("status") == "running",
+        "cacheable": runtime.get("incognito") is False and runtime.get("ephemeral") is False,
     }
 
 

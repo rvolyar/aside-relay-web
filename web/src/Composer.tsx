@@ -63,7 +63,7 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
   const isNewChat = !chat.sessionId;
   const isCompactKeyboard = keyboardSize === 'compact';
   const isExpanded = keyboardSize === 'normal' || hasFocus && matchMedia('(pointer: fine)').matches;
-  const isInputDisabled = !chat.isReady || chat.isOpening || !!chat.authError;
+  const isInputDisabled = !chat.isReady || (chat.isOpening && !chat.isShowingCachedHistory) || !!chat.authError;
   const dictation = useVoiceDictation(chat.request, chat.isReady && !chat.authError, chat.isOpening, draftKey, revision);
   const dictationState = dictation.state;
   const isDictating = !!dictationState && dictationState.phase !== 'error';
@@ -104,7 +104,7 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
   const hasFailedUpload = attachments.some(attachment => attachment.hasError);
   const hasInput = draft.length > 0 || attachments.length > 0;
   const hasDraftContent = draft.trim().length > 0 || attachments.some(attachment => attachment.upload);
-  const canSend = !isInputDisabled && !modelSelection.isUpdating && (!!chat.sessionId || !!modelSelection.current) && !hasIncompleteUpload;
+  const canSend = !isInputDisabled && !chat.isOpening && !chat.isShowingCachedHistory && !modelSelection.isUpdating && (!!chat.sessionId || !!modelSelection.current) && !hasIncompleteUpload;
   const canSubmit = canSend && hasDraftContent && !isDictating;
   const shouldQueue = chat.isRunning || chat.queuedMessages.length > 0;
   const canSendDictation = canSend && (!chat.isSending || shouldQueue);
@@ -265,7 +265,7 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
   return <footer id="composer" {...stylex.props(styles.footer, isExpanded && styles.expandedFooter)} onFocusCapture={() => setFocus(true)} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocus(false); }}>
     <div {...stylex.props(styles.tools, isNewChat && styles.newChatTools)}>
       <span {...stylex.props(styles.tapTarget, isNewChat && styles.browserWhenComposerActive)}><motion.button type="button" aria-haspopup="dialog" aria-label="Open browser" {...stylex.props(styles.browser, ui.glass)} whileTap={shouldReduceMotion ? undefined : { scale: .96 }} onPointerDown={event => { if (event.pointerType === 'touch') { event.preventDefault(); onBrowser(); } }} onClick={onBrowser}><BrowserIcon size={17} /><span>Browser</span></motion.button><HapticTarget onTap={onBrowser} /></span>
-      <ModelPicker selection={modelSelection} disabled={!chat.isReady || chat.isOpening || chat.isSending || !!chat.authError} isRunning={chat.isRunning} />
+      <ModelPicker selection={modelSelection} disabled={!chat.isReady || chat.isOpening || chat.isShowingCachedHistory || chat.isSending || !!chat.authError} isRunning={chat.isRunning} />
     </div>
     <form {...stylex.props(styles.composer, ui.glass, isExpanded && styles.expandedComposer)} onSubmit={event => { event.preventDefault(); void submit(); }} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); attachTransferredFiles(event.dataTransfer); }}>
       <AnimatePresence initial={false} onExitComplete={flushPreviewRevokes}>

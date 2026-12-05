@@ -593,13 +593,17 @@ def _first_user_text(run: dict | None) -> str:
     return parts[0] if parts else ""
 
 
-async def session_status(session_id: str) -> str | None:
+async def session_runtime(session_id: str) -> dict:
     """Look up the requested session directly, including sessions in the archive."""
     try:
         session = await daemon.call("sessions.get", {"accountId": ACCOUNT_ID, "sessionId": session_id})
     except (httpx.HTTPError, OSError, KeyError, ValueError):
-        return None
-    status = session.get("status") if isinstance(session, dict) else None
+        return {}
+    return session if isinstance(session, dict) else {}
+
+
+async def session_status(session_id: str) -> str | None:
+    status = (await session_runtime(session_id)).get("status")
     return status if isinstance(status, str) else None
 
 
@@ -878,6 +882,7 @@ async def list_sessions(client: httpx.AsyncClient, *, limit: int = 30,
             "status": status,
             "statusLabel": status_label,
             "suspensionKind": suspension_kind,
+            "incognito": s.get("incognito") is True,
             "unread": bool(s.get("unread")),
             "isPinned": sid in pins,
             "pinned": bool(s.get("pinned")),

@@ -163,7 +163,7 @@ export function App() {
   }, [themeMode, appearance]);
   function newChat() { chat.newChat(); setRunOptions(undefined); setRevision(value => value + 1); setDrawer(false); setMenuSession(undefined); changeAtBottom(true); }
   function newIncognitoChat() { newChat(); setRunOptions({ mode: 'incognito' }); }
-  function openSession(id: string) { if (id !== chat.sessionId) void chat.openSession(id); setRunOptions(undefined); setRevision(value => value + 1); setDrawer(false); setMenuSession(undefined); changeAtBottom(true); }
+  function openSession(id: string) { if (id !== chat.sessionId || chat.isShowingCachedHistory && !chat.isOpening) void chat.openSession(id); setRunOptions(undefined); setRevision(value => value + 1); setDrawer(false); setMenuSession(undefined); changeAtBottom(true); }
   function openPanel(next: Panel, targetId?: string) { const sessionId = targetId ?? chat.sessionId; const path = next === 'browser' ? '/tabs' : next === 'files' && sessionId ? '/files?session=' + encodeURIComponent(sessionId) : '/' + next; setBrowserTarget(next === 'browser' ? targetId : undefined); if (next === 'files') setFilesSessionId(sessionId); setPanel(next); setDrawer(false); if (panel) history.replaceState({ panel: next }, '', path); else navigateRelay(path, { panel: next }); }
   function closePanel() { setPanel(undefined); setBrowserTarget(undefined); history.replaceState({}, '', chat.sessionId ? '/c/' + encodeURIComponent(chat.sessionId) : '/'); }
   function composeContext({ text }: { messageId: string; text: string }) { setDraft(current => `${text.split('\n').map(line => '> ' + line).join('\n')}\n\n${current}`); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('#draft')?.focus({ preventScroll: true })); }
@@ -361,11 +361,12 @@ export function App() {
   const suspensionTitle = workspaceState?.sessionId === chat.sessionId ? workspaceState?.suspension?.title : undefined;
   const isReconnecting = chat.isReady && !chat.isConnected && !chat.authError;
   const statusText = suspensionTitle ?? (isReconnecting ? 'Reconnecting…'
+    : chat.isShowingCachedHistory ? chat.isOpening ? 'Updating…' : 'Cached messages'
     : runOptions?.mode === 'incognito' && !chat.sessionId ? 'Incognito'
     : chat.isRunning ? 'Working…'
     : workspaceState?.sessionId === chat.sessionId && workspaceState?.status === 'errored' ? 'Task failed' : APP_NAME);
 
-  const browserPreview = chat.sessionId && chat.isReady && !chat.isOpening && !chat.authError && (
+  const browserPreview = chat.sessionId && chat.isReady && !chat.isOpening && !chat.isShowingCachedHistory && !chat.authError && (
     <BrowserLive key={chat.sessionId} sessionId={chat.sessionId} request={chat.request} compact={isMobileLayout}
       isBrowserOpen={panel === 'browser'} isVisible={!panel && !isDrawer && !menuSession && !deleteTarget && !zoom}
       onOpen={targetId => openPanel('browser', targetId)} />
@@ -382,11 +383,11 @@ export function App() {
       {chat.authError && <div role="alert" {...stylex.props(styles.notice)}><span>Connect to load your conversations.</span><button {...stylex.props(styles.noticeAction)} onClick={() => openPanel('settings')}>Settings</button></div>}
       {isReconnecting && suspensionTitle && <div role="status" className="sr-only">Reconnecting…</div>}
       <div {...stylex.props(styles.scrollRegion)}>
-        {chat.isOpening || !chat.isReady ? <ConversationLoading /> : chat.messages.length || chat.pendingPrompt !== undefined || chat.isRunning || chat.liveAssistant?.text ? <Suspense fallback={<ConversationLoading />}><Messages key={chat.sessionId} chat={chat} stabilizeScroll={isMobileLayout} showJump={canJump && keyboardSize !== 'compact'} listRef={listRef} onAtBottomChange={changeAtBottom} notify={notify} onZoom={setZoom} onOpenSession={openSession} onComposeContext={composeContext} onAskSidechat={askSidechat} agentIds={workspaceState?.sessionId === chat.sessionId ? workspaceState?.agents.map(agent => agent.id) : undefined} /></Suspense> : <div {...stylex.props(styles.empty)}><h1 {...stylex.props(styles.emptyTitle)}>What’s on your mind?</h1></div>}
+        {(chat.isOpening && !chat.isShowingCachedHistory) || !chat.isReady ? <ConversationLoading /> : chat.messages.length || chat.pendingPrompt !== undefined || chat.isRunning || chat.liveAssistant?.text ? <Suspense fallback={<ConversationLoading />}><Messages key={chat.sessionId} chat={chat} stabilizeScroll={isMobileLayout} showJump={canJump && keyboardSize !== 'compact'} listRef={listRef} onAtBottomChange={changeAtBottom} notify={notify} onZoom={setZoom} onOpenSession={openSession} onComposeContext={composeContext} onAskSidechat={chat.isShowingCachedHistory ? undefined : askSidechat} agentIds={workspaceState?.sessionId === chat.sessionId ? workspaceState?.agents.map(agent => agent.id) : undefined} /></Suspense> : <div {...stylex.props(styles.empty)}><h1 {...stylex.props(styles.emptyTitle)}>What’s on your mind?</h1></div>}
         {!isMobileLayout && browserPreview}
       </div>
       {isMobileLayout && browserPreview}
-      {chat.isReady && !chat.isOpening && !chat.authError && <SessionWorkspace chat={chat} notify={notify} onOpenSession={openSession} onOutputs={() => openPanel('files')} onStateChange={setWorkspaceState} />}
+      {chat.isReady && !chat.isOpening && !chat.isShowingCachedHistory && !chat.authError && <SessionWorkspace chat={chat} notify={notify} onOpenSession={openSession} onOutputs={() => openPanel('files')} onStateChange={setWorkspaceState} />}
       <Composer runOptions={runOptions} chat={chat} onBrowser={() => openPanel('browser')} draft={draft} draftKey={draftKey} setDraft={setDraft} revision={revision} notify={notify} textSize={textSize} uiFont={appearance.uiFont} keyboardSize={keyboardSize} />
     </main>
     {isDrawer && <Drawer onClose={() => { setMenuSession(undefined); setDrawer(false); }}><Sidebar chat={chat} drafts={drafts} metadata={sidebarMetadata} isDrawer onClose={() => { setMenuSession(undefined); setDrawer(false); }} onNew={newChat} onNewIncognito={newIncognitoChat} onOpen={openSession} onSettings={() => openPanel('settings')} onBrowser={() => openPanel('browser')} onMenu={setMenuSession} /></Drawer>}

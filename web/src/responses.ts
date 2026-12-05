@@ -146,6 +146,7 @@ function session(value: unknown): ChatSession {
     projectId: optionalText(item.projectId),
     statusLabel: optionalText(item.statusLabel),
     suspensionKind: optionalText(item.suspensionKind),
+    incognito: item.incognito === true,
   };
 }
 
@@ -173,6 +174,7 @@ export function parseMessagesResponse(value: unknown) {
     offset: position(item.offset),
     nextSeq: position(item.nextSeq),
     running: boolean(item.running),
+    cacheable: item.cacheable === true,
   };
 }
 

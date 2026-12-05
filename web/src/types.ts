@@ -86,6 +86,7 @@ export type ChatSession = {
   statusLabel?: string
   suspensionKind?: string
   archived?: boolean
+  incognito?: boolean
 }
 
 export type SessionSettings = { title?: string; isPinned?: boolean; unread?: boolean; archived?: boolean }
@@ -122,6 +123,7 @@ export type UseChat = {
   isReady: boolean
   isConnected: boolean
   isOpening: boolean
+  isShowingCachedHistory: boolean
   isSending: boolean
   isStopping: boolean
   isUpdatingQueue: boolean
