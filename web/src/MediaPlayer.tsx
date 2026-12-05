@@ -3,15 +3,14 @@ import * as stylex from '@stylexjs/stylex';
 import { Pause, Play } from 'lucide-react';
 import { Button } from './Button';
 import { DialogActions } from './Dialog';
+import { isIOSHomeScreenApp } from './relayNavigation';
 import { tokens } from './tokens.stylex';
 
 export type MediaFormat = 'mp3' | 'mp4';
-export type DownloadFormat = MediaFormat | 'pdf';
 
-const DOWNLOAD_MIME: Record<DownloadFormat, string> = {
+const DOWNLOAD_MIME: Record<MediaFormat, string> = {
   mp3: 'audio/mpeg',
   mp4: 'video/mp4',
-  pdf: 'application/pdf',
 };
 
 export function getMediaFormat(path: string): MediaFormat | undefined {
@@ -20,10 +19,10 @@ export function getMediaFormat(path: string): MediaFormat | undefined {
 }
 
 export function canShareDownloads() {
-  return 'standalone' in navigator && navigator.standalone === true && typeof navigator.share === 'function';
+  return isIOSHomeScreenApp() && typeof navigator.share === 'function';
 }
 
-export function FileDownload({ href, format }: { href: string; format: DownloadFormat }) {
+export function FileDownload({ href, format }: { href: string; format: MediaFormat }) {
   const label = format.toUpperCase();
   if (canShareDownloads()) {
     return <SaveFile href={href} format={format} />;
@@ -31,18 +30,15 @@ export function FileDownload({ href, format }: { href: string; format: DownloadF
   return <DialogActions><a href={href} download target="_blank" rel="noopener">Download {label}</a></DialogActions>;
 }
 
-function SaveFile({ href, format }: { href: string; format: DownloadFormat }) {
+function SaveFile({ href, format }: { href: string; format: MediaFormat }) {
   const label = format.toUpperCase();
   const pending = useRef<AbortController>(null);
   const [preparing, setPreparing] = useState(false);
   const [file, setFile] = useState<File>();
   const [error, setError] = useState('');
-  useEffect(() => {
-    if (format === 'pdf') void prepare();
-    return () => {
-      pending.current?.abort();
-      pending.current = null;
-    };
+  useEffect(() => () => {
+    pending.current?.abort();
+    pending.current = null;
   }, [href, format]);
 
   async function prepare() {
@@ -55,7 +51,7 @@ function SaveFile({ href, format }: { href: string; format: DownloadFormat }) {
       const response = await fetch(href, { signal: request.signal });
       if (!response.ok || response.redirected) throw new Error();
       const bytes = await response.blob();
-      if (!bytes.size || bytes.type.startsWith('text/') || (format === 'pdf' && bytes.type !== DOWNLOAD_MIME.pdf)) throw new Error();
+      if (!bytes.size || bytes.type.startsWith('text/')) throw new Error();
       const pathName = href.split(/[?#]/, 1)[0].split('/').at(-1) || `attachment.${format}`;
       let name = pathName;
       try { name = decodeURIComponent(pathName); } catch { /* Keep the original filename. */ }

@@ -18,7 +18,9 @@ import { VISUAL_MESSAGE_PREFIX, visualDocument, visualTheme } from './visual';
 import { Activity } from './Activity';
 import { useMessageMenu } from './useMessageMenu';
 import { QueuedBubble } from './QueuedMessages';
-import { canShareDownloads, FileDownload, MediaPlayer, type DownloadFormat } from './MediaPlayer';
+import { FileDownload, MediaPlayer, type MediaFormat } from './MediaPlayer';
+import { PdfPreview } from './PdfPreview';
+import { isIOSHomeScreenApp } from './relayNavigation';
 import { Button } from './Button';
 import { Dialog, DialogActions, DialogDescription } from './Dialog';
 import { DraftCard } from './DraftCard';
@@ -582,7 +584,7 @@ const markdownComponents: Components = {
   a: function MarkdownLink({ href, children, title }) {
     const { sessionId } = useContext(MarkdownContext);
     const pdfHref = href && conversationPdfHref(href, sessionId);
-    if (pdfHref && canShareDownloads()) return <AttachmentLink href={pdfHref} format="pdf">{children}</AttachmentLink>;
+    if (pdfHref && isIOSHomeScreenApp()) return <AttachmentLink href={pdfHref} format="pdf">{children}</AttachmentLink>;
     const format = href?.match(/\.(mp3|mp4)$/i)?.[1].toLowerCase();
     if (href && (format === 'mp3' || format === 'mp4')) {
       const isRelayFile = /^\/api\/(?:sessions\/[A-Za-z0-9]{12,32}\/file\/.+|upload\/[^/]+)$/i.test(href);
@@ -609,7 +611,7 @@ function conversationPdfHref(href: string, sessionId?: string) {
     : `/api/sessions/${id}/file/${relative}`;
 }
 
-function AttachmentLink({ href, format, children }: { href: string; format: DownloadFormat; children: ReactNode }) {
+function AttachmentLink({ href, format, children }: { href: string; format: MediaFormat | 'pdf'; children: ReactNode }) {
   const [isOpen, setOpen] = useState(false);
   const isVideo = format === 'mp4';
   const title = typeof children === 'string' ? children : isVideo ? 'Video preview' : format === 'pdf' ? 'PDF document' : 'Audio preview';
@@ -619,10 +621,10 @@ function AttachmentLink({ href, format, children }: { href: string; format: Down
       event.preventDefault();
       setOpen(true);
     }}>{children}</a>
-    {isOpen && <Dialog title={title} onClose={() => setOpen(false)} disablePointerDismissal={isVideo}>
-      {format !== 'pdf' && <MediaPlayer src={href} title={title} format={format} inlineOnly />}
+    {isOpen && (format === 'pdf' ? <PdfPreview key={href} href={href} title={title} onClose={() => setOpen(false)} /> : <Dialog title={title} onClose={() => setOpen(false)} disablePointerDismissal={isVideo}>
+      <MediaPlayer src={href} title={title} format={format} inlineOnly />
       <FileDownload key={href} href={href} format={format} />
-    </Dialog>}
+    </Dialog>)}
   </>;
 }
 

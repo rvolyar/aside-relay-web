@@ -342,37 +342,58 @@ test('PDF links open the current conversation file through its authenticated rou
   await expect(page).toHaveURL(`/c/${SESSION_A}`);
 });
 
-test('the iPhone Home Screen app saves the actual PDF and stays in the chat', async ({ page, mockAside, isMobile }) => {
+test('the iPhone Home Screen app opens every PDF page, saves the original, and returns to the chat', async ({ page, mockAside, isMobile }) => {
   test.skip(!isMobile, 'iPhone Home Screen sharing');
   const artifactPath = `/api/native/files/sessions/${SESSION_A}/artifacts/artifacts/Guide%20UA.pdf`;
-  const body = '%PDF-1.4 sample';
   mockAside.messages.get(SESSION_A)?.push({
     seq: 2, role: 'assistant', ts: Date.now(),
-    blocks: [{ type: 'text', text: '[Download the Ukrainian guide](artifacts/Guide%20UA.pdf)' }],
+    blocks: [{ type: 'text', text: '[Download the Ukrainian guide](artifacts/Guide%20UA.pdf#page=2)' }],
   });
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'standalone', { value: true });
     Object.defineProperty(navigator, 'share', { value: async ({ files }: ShareData) => {
       const file = files?.[0];
-      document.documentElement.dataset.sharedFile = `${file?.name}:${file?.type}:${await file?.text()}`;
+      if (!file) return;
+      const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+      const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+      document.documentElement.dataset.sharedFile = `${file.name}:${file.type}:${digest}`;
     } });
+    Object.defineProperty(navigator, 'canShare', { value: () => true });
   });
   let attempts = 0;
   await page.route(`**${artifactPath}`, route => {
     if (++attempts === 1) return route.fulfill({ json: { detail: 'not found' } });
-    return route.fulfill({ contentType: 'application/pdf', body });
+    return route.fulfill({
+      path: 'tests/fixtures/preview-two-pages.pdf',
+      contentType: 'application/pdf',
+      headers: { 'Content-Disposition': 'attachment; filename="Guide UA.pdf"' },
+    });
   });
   await page.goto(`/c/${SESSION_A}`);
   await page.getByRole('link', { name: 'Download the Ukrainian guide' }).tap();
   const pdf = page.getByRole('dialog', { name: 'Download the Ukrainian guide' });
-  await expect(pdf.getByRole('status')).toHaveText('Could not download the file. Try again.');
+  await expect(pdf.getByText('Could not open this PDF.')).toBeVisible();
   await expect(page.locator('html')).not.toHaveAttribute('data-shared-file', /.+/);
-  await pdf.getByRole('button', { name: 'Download PDF' }).tap();
+  await pdf.getByRole('button', { name: 'Try again' }).tap();
+  const checkPage = async (number: number, rgba: number[]) => {
+    await expect(pdf.getByText(`Page ${number} of 2`)).toBeVisible();
+    const canvas = pdf.getByRole('img', { name: `PDF page ${number}` });
+    await expect(canvas).toBeVisible();
+    expect(await canvas.evaluate((element: HTMLCanvasElement) =>
+      Array.from(element.getContext('2d')!.getImageData(20, 20, 1, 1).data))).toEqual(rgba);
+  };
+  await checkPage(2, [0, 0, 255, 255]);
+  await pdf.getByRole('button', { name: 'Previous page' }).tap();
+  await checkPage(1, [255, 0, 0, 255]);
+  const firstPage = pdf.getByRole('img', { name: 'PDF page 1' });
+  const widthBeforeZoom = (await firstPage.boundingBox())!.width;
+  await pdf.getByRole('button', { name: 'Zoom in' }).tap();
+  await expect.poll(async () => (await firstPage.boundingBox())!.width).toBeGreaterThan(widthBeforeZoom);
   await pdf.getByRole('button', { name: 'Save PDF' }).tap();
-  await expect(page.locator('html')).toHaveAttribute('data-shared-file', `Guide UA.pdf:application/pdf:${body}`);
+  await expect(page.locator('html')).toHaveAttribute('data-shared-file', 'Guide UA.pdf:application/pdf:745f69876d59815cedc9da6dd68eed0a787655266855e3e36785d1f6990d4c11');
   expect(attempts).toBe(2);
   expect(page.context().pages()).toHaveLength(1);
-  await pdf.getByRole('button', { name: 'Close' }).tap();
+  await pdf.getByRole('button', { name: 'Close', exact: true }).tap();
   await expect(pdf).toBeHidden();
   await expect(page).toHaveURL(`/c/${SESSION_A}`);
 });

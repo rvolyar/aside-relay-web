@@ -3,7 +3,7 @@ import { extname } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
 const assets = new URL('../web/dist/assets/', import.meta.url);
-const textTypes = new Set(['.js', '.css', '.svg', '.webmanifest']);
+const textTypes = new Set(['.js', '.mjs', '.css', '.svg', '.webmanifest']);
 let saved = 0;
 let compressed = 0;
 
