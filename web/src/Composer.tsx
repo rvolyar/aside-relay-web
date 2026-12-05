@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
-import { ArrowUp, FileText, Mic, Plus, Square, X } from 'lucide-react';
+import { ArrowUp, FileAudio, FileText, FileVideo, Mic, Plus, Square, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { tokens } from './tokens.stylex';
 import { ICON_STROKE, OPEN_DIALOG_SELECTOR, BrowserIcon, IconButton, Sheet, styles as ui } from './ui';
@@ -9,6 +9,7 @@ import { ModelPicker, useModelSelection } from './ModelPicker';
 import type { ContextReference } from './ContextPicker';
 import { useVoiceDictation } from './useVoiceDictation';
 import { HapticPress, HapticTarget } from './haptics';
+import { ATTACHMENT_ACCEPT, hasFileItems, hasLocalFileReference, readTransferFiles } from './attachmentInputs';
 
 const ContextPicker = lazy(() => import('./ContextPicker').then(module => ({ default: module.ContextPicker })));
 
@@ -167,6 +168,18 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
     }
   }
 
+  function attachTransferredFiles(transfer: DataTransfer | null) {
+    if (!transfer) return false;
+    const files = readTransferFiles(transfer);
+    if (files.length) {
+      void addFiles(files);
+      return true;
+    }
+    if (!hasFileItems(transfer) && !hasLocalFileReference(transfer)) return false;
+    notify('The copied file is unavailable. Use + → Upload files to attach it.', 'error');
+    return true;
+  }
+
   function addContext(reference: ContextReference) {
     const area = input.current;
     const start = area?.selectionStart ?? draftRef.current.length;
@@ -254,7 +267,7 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
       <span {...stylex.props(styles.tapTarget, isNewChat && styles.browserWhenComposerActive)}><motion.button type="button" aria-haspopup="dialog" aria-label="Open browser" {...stylex.props(styles.browser, ui.glass)} whileTap={shouldReduceMotion ? undefined : { scale: .96 }} onPointerDown={event => { if (event.pointerType === 'touch') { event.preventDefault(); onBrowser(); } }} onClick={onBrowser}><BrowserIcon size={17} /><span>Browser</span></motion.button><HapticTarget onTap={onBrowser} /></span>
       <ModelPicker selection={modelSelection} disabled={!chat.isReady || chat.isOpening || chat.isSending || !!chat.authError} isRunning={chat.isRunning} />
     </div>
-    <form {...stylex.props(styles.composer, ui.glass, isExpanded && styles.expandedComposer)} onSubmit={event => { event.preventDefault(); void submit(); }} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); void addFiles([...event.dataTransfer.files]); }}>
+    <form {...stylex.props(styles.composer, ui.glass, isExpanded && styles.expandedComposer)} onSubmit={event => { event.preventDefault(); void submit(); }} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); attachTransferredFiles(event.dataTransfer); }}>
       <AnimatePresence initial={false} onExitComplete={flushPreviewRevokes}>
         {attachments.length > 0 && <motion.div key="attachments" {...stylex.props(styles.attachments)} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 82 }} exit={{ opacity: 0, height: 0 }} transition={{ duration: .18 }}>
           <AnimatePresence initial={false} onExitComplete={flushPreviewRevokes}>{attachments.map(attachment => <AttachmentItem key={attachment.key} attachment={attachment} onPreviewUnmount={markSubmittedPreviewUnmounted} onRemove={() => { if (attachment.preview) pendingPreviewRevokesRef.current.push(attachment.preview); updateAttachments(draftKey, current => current.filter(item => item.key !== attachment.key)); }} />)}</AnimatePresence>
@@ -263,7 +276,7 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
       {hasFailedUpload && <p role="status" {...stylex.props(styles.uploadWarning)}>Remove failed attachments before sending.</p>}
       {dictationState?.phase === 'error' && <div {...stylex.props(styles.dictationWarning)}><span id="dictation-error" role="alert">{dictationState.message}</span><IconButton label="Dismiss dictation error" onClick={() => dictation.cancel()}><X size={16} strokeWidth={ICON_STROKE} /></IconButton></div>}
       {!isDictating && <div {...stylex.props(styles.inputActions)}><IconButton haptic label="Add to message" aria-haspopup="dialog" style={{ width: 36, height: 36 }} disabled={isInputDisabled} onClick={() => setAddingContext(true)}><Plus size={24} strokeWidth={ICON_STROKE} /></IconButton></div>}
-      <textarea ref={input} id="draft" aria-label="Message" placeholder={chat.authError ? 'Connect in Settings' : chat.isRunning ? 'Follow up' : 'Message'} rows={1} value={draft} disabled={isInputDisabled} {...stylex.props(styles.input, isExpanded && styles.expandedInput, isCompactKeyboard && styles.shortInput, isDictating && styles.dictationDraft, isDictating && dictationState.phase !== 'transcribing' && !draft && styles.hiddenDraft)} onChange={event => { draftRef.current = event.target.value; setDraft(event.target.value); }} onPaste={event => { const files = [...event.clipboardData.files]; if (files.length) { event.preventDefault(); void addFiles(files); } }} onKeyDown={event => { if (event.key === 'Enter' && !isDictating && !event.shiftKey && !event.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) { event.preventDefault(); submit(); } }} />
+      <textarea ref={input} id="draft" aria-label="Message" placeholder={chat.authError ? 'Connect in Settings' : chat.isRunning ? 'Follow up' : 'Message'} rows={1} value={draft} disabled={isInputDisabled} {...stylex.props(styles.input, isExpanded && styles.expandedInput, isCompactKeyboard && styles.shortInput, isDictating && styles.dictationDraft, isDictating && dictationState.phase !== 'transcribing' && !draft && styles.hiddenDraft)} onChange={event => { draftRef.current = event.target.value; setDraft(event.target.value); }} onPaste={event => { if (attachTransferredFiles(event.clipboardData)) event.preventDefault(); }} onKeyDown={event => { if (event.key === 'Enter' && !isDictating && !event.shiftKey && !event.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) { event.preventDefault(); submit(); } }} />
       {isDictating ? <div role="group" aria-label="Voice dictation" {...stylex.props(styles.dictationRow)}>
         <IconButton haptic={cancelDictation} ref={cancelDictationButton} label="Cancel dictation" style={{ width: 38, height: 38 }} onClick={event => cancelDictation(event.detail === 0)}><X size={20} strokeWidth={ICON_STROKE} aria-hidden="true" /></IconButton>
         {dictationState.phase === 'recording' ? <>
@@ -282,7 +295,7 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
             submit();
           }} />}
         </span>}</div>}
-      <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/gif,image/webp,image/avif,image/heic,image/heif,.heic,.heif,application/pdf,video/mp4,video/quicktime,video/webm,text/*,.md,.json,.xml,.yaml,.yml,.toml,.js,.jsx,.ts,.tsx,.py,.rb,.go,.rs,.java,.kt,.c,.cc,.cpp,.h,.hpp,.docx,.xlsx,.pptx" multiple hidden onChange={event => { void addFiles([...event.target.files || []]); event.target.value = ''; }} />
+      <input ref={fileInput} type="file" accept={ATTACHMENT_ACCEPT} multiple hidden onChange={event => { void addFiles([...event.target.files || []]); event.target.value = ''; }} />
       <input ref={element => { folderInput.current = element; element?.setAttribute('webkitdirectory', ''); }} type="file" multiple hidden onChange={event => { void addFiles([...event.target.files || []]); event.target.value = ''; }} />
     </form>
     <AnimatePresence>{isAddingContext && <Suspense key="context" fallback={<Sheet title="Add to message" onClose={() => setAddingContext(false)} isWide><p role="status">Loading attachment options…</p></Sheet>}>
@@ -316,8 +329,9 @@ function RecordingMeter({ startedAt, analyser }: { startedAt: number; analyser?:
 
 function AttachmentItem({ attachment, onPreviewUnmount, onRemove }: { attachment: Attachment; onPreviewUnmount: (preview: string) => void; onRemove: () => void }) {
   useEffect(() => () => { if (attachment.preview) onPreviewUnmount(attachment.preview); }, [attachment.preview, onPreviewUnmount]);
+  const FileIcon = attachment.mime.startsWith('audio/') ? FileAudio : attachment.mime.startsWith('video/') ? FileVideo : FileText;
   return <motion.div layout {...stylex.props(styles.attachment)} initial={{ opacity: 0, scale: .86, y: 8 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: .84, y: -6 }} transition={{ duration: .18, ease: [0.22, 1, 0.36, 1] }}>
-    {attachment.preview ? <img src={attachment.preview} alt={attachment.name} {...stylex.props(styles.thumbnail)} /> : <div {...stylex.props(styles.fileAttachment)}><FileText size={25} aria-hidden="true" /><span {...stylex.props(styles.fileName)}>{attachment.name}</span></div>}
+    {attachment.preview ? <img src={attachment.preview} alt={attachment.name} {...stylex.props(styles.thumbnail)} /> : <div {...stylex.props(styles.fileAttachment)}><FileIcon size={25} aria-hidden="true" /><span {...stylex.props(styles.fileName)}>{attachment.name}</span></div>}
     {!attachment.upload && <span role="status" aria-label={attachment.name + (attachment.hasError ? ' failed to upload' : ' uploading')} {...stylex.props(styles.uploadState)}>{attachment.hasError ? 'Failed' : 'Uploading…'}</span>}
     <motion.button type="button" {...stylex.props(styles.remove)} whileTap={{ scale: .86 }} aria-label={'Remove ' + attachment.name} onClick={onRemove}><X size={14} strokeWidth={2} /></motion.button>
   </motion.div>;

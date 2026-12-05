@@ -870,23 +870,23 @@ async def api_transcribe(request: Request):
 # ------------------------------------------------------------------ 첨부
 @app.post("/api/upload", dependencies=[Auth])
 async def api_upload(request: Request):
-    """이미지 원본 바이트를 그대로 받는다(멀티파트 파싱 의존성 없이).
-
-    파일명은 X-Filename 헤더로 받는다. 저장 위치는 Aside 유저 루트 안이어야
-    에이전트의 repl 이 읽을 수 있다 (uploads.py 주석 참조).
-    """
+    """Receive attachment bytes with the filename in the X-Filename header."""
     chunks = []
     size = 0
+    try:
+        declared_length = int(request.headers.get("content-length", "0"))
+    except ValueError:
+        declared_length = 0
+    too_large = f"File is too large. Maximum size is {config.UPLOAD_MAX_BYTES / (1024 * 1024):g} MiB."
+    if declared_length > config.UPLOAD_MAX_BYTES:
+        raise HTTPException(413, too_large)
     async for chunk in request.stream():
         size += len(chunk)
         if size > config.UPLOAD_MAX_BYTES:
-            raise HTTPException(413, "File is too large.")
+            raise HTTPException(413, too_large)
         chunks.append(chunk)
-    raw = b"".join(chunks)
-    if not raw:
-        raise HTTPException(400, "empty body")
-    if len(raw) > config.UPLOAD_MAX_BYTES:
-        raise HTTPException(413, f"too large ({len(raw)}B)")
+    if not size:
+        raise HTTPException(400, "File is empty or could not be read.")
     name = request.headers.get("x-filename") or ""
     try:
         from urllib.parse import unquote
@@ -894,7 +894,7 @@ async def api_upload(request: Request):
     except Exception:
         pass
     try:
-        return await uploads.save_upload(raw, name)
+        return await uploads.save_upload(b"".join(chunks), name)
     except ValueError as exc:
         raise HTTPException(415, str(exc))
 

@@ -25,6 +25,80 @@ test('HEIC uploads use the converted JPEG preview and can be sent', async ({ pag
   await expect(page.getByRole('button', { name: 'Send message' })).toBeEnabled();
 });
 
+test('PDF, Word, audio, and movie clipboard files join one draft once and can be sent', async ({ page, mockAside, isMobile }) => {
+  const documents = [
+    { name: 'Meeting notes.pdf', type: 'application/pdf', contents: '%PDF-1.7 PDF example' },
+    { name: 'Budget draft.docx', type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', contents: 'Word example' },
+  ];
+  const media = [
+    { name: 'Interview.mp3', type: '', contents: 'MP3 example with no advertised MIME type' },
+    { name: 'Walkthrough.mov', type: 'video/quicktime', contents: 'QuickTime example' },
+  ];
+  const files = [...documents, ...media];
+  const uploaded: { name: string; id: string }[] = [];
+  await page.route('**/api/upload', async route => {
+    const name = decodeURIComponent(route.request().headers()['x-filename']);
+    const fixture = files.find(file => file.name === name);
+    if (!fixture) throw new Error('An unexpected clipboard file was uploaded.');
+    // WebKit does not expose the intercepted binary request body to Playwright.
+    if (!isMobile) expect(route.request().postData()).toBe(fixture.contents);
+    const id = 'paste-' + name.split('.').at(-1);
+    uploaded.push({ id, name });
+    await route.fulfill({ json: { id, name, mime: fixture.type || 'audio/mpeg', bytes: fixture.contents.length, url: '/api/upload/' + id } });
+  });
+
+  await page.goto(`/c/${SESSION_A}`);
+  const draft = page.getByRole('textbox', { name: 'Message' });
+  await draft.fill('Please summarize the attachments.');
+  for (const { batch, itemsOnly } of [{ batch: documents, itemsOnly: false }, { batch: media, itemsOnly: true }]) {
+    const wasHandled = await draft.evaluate((element, { batch, itemsOnly }) => {
+      const data = new DataTransfer();
+      for (const file of batch) data.items.add(new File([file.contents], file.name, { type: file.type, lastModified: 0 }));
+      if (itemsOnly) Object.defineProperty(data, 'files', { value: [] });
+      return !element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    }, { batch, itemsOnly });
+    expect(wasHandled).toBe(true);
+  }
+
+  for (const file of files) await expect(page.getByRole('button', { name: 'Remove ' + file.name, exact: true })).toBeVisible();
+  await expect(draft).toHaveValue('Please summarize the attachments.');
+  await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
+  expect(uploaded.map(file => file.name).sort()).toEqual(files.map(file => file.name).sort());
+  expect(mockAside.socketMessages.filter(message => message.op === 'continue')).toHaveLength(0);
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect(page.getByText('Streamed assistant reply.')).toBeVisible();
+  expect(mockAside.socketMessages.filter(message => message.op === 'continue')).toMatchObject([
+    { prompt: 'Please summarize the attachments.', attachments: expect.arrayContaining(uploaded) },
+  ]);
+});
+
+test('local clipboard references offer the Files picker and ordinary text and links keep pasting', async ({ page, mockAside }) => {
+  await page.goto(`/c/${SESSION_A}`);
+  const draft = page.getByRole('textbox', { name: 'Message' });
+  for (const value of ['A paragraph', 'https://example.com/report.pdf']) {
+    const wasHandled = await draft.evaluate((element, value) => {
+      const data = new DataTransfer();
+      data.setData('text/plain', value);
+      return !element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    }, value);
+    expect(wasHandled).toBe(false);
+  }
+  const wasHandled = await draft.evaluate(element => {
+    const data = new DataTransfer();
+    data.setData('text/uri-list', 'file:///private/example.pdf');
+    return !element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  expect(wasHandled).toBe(true);
+  await expect(page.getByText('The copied file is unavailable. Use + → Upload files to attach it.')).toBeVisible();
+  await expect(draft).toHaveValue('');
+  expect(mockAside.calls.filter(call => call.path === '/api/upload')).toHaveLength(0);
+  const picker = page.locator('input[type="file"]').first();
+  for (const extension of ['pdf', 'docx', 'mp3', 'm4a', 'wav', 'mp4', 'mov']) {
+    const accept = (await picker.getAttribute('accept'))?.split(',');
+    expect(accept).toContain('.' + extension);
+  }
+});
+
 test('relative Markdown image loads through the session file API and keeps its URL when expanded', async ({ page, mockAside }) => {
   mockAside.messages.get(SESSION_A)?.push({
     seq: 2,

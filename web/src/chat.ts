@@ -1432,8 +1432,9 @@ export const useChat = (): UseChat => {
       try {
         return await api("/api/upload", parseUploadAttachment, {
           method: "POST",
-          headers: { "X-Filename": encodeURIComponent(file.name || "image") },
-          body: file,
+          headers: { "X-Filename": encodeURIComponent(file.name || "attachment") },
+          // WebKit's standalone app can lose the body of a disk-backed File during fetch.
+          body: file.slice(0, file.size, file.type),
         })
       } catch (error) {
         pushToast(`Couldn't upload the file. ${getErrorMessage(error)}`)

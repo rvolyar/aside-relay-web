@@ -3,7 +3,7 @@ import { formatBytes } from './format';
 import type { UseChat } from './types';
 import { useEffect, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
-import { ArrowLeft, File, Folder, FolderOpen, Globe2, ImagePlus, Search, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, File, Folder, FolderOpen, Globe2, FileUp, Search, Sparkles, X } from 'lucide-react';
 import { Button } from './Button';
 import { IconButton, Sheet, ICON_STROKE } from './ui';
 import { tokens } from './tokens.stylex';
@@ -102,7 +102,7 @@ export function ContextPicker({ request, sessionId, skills = [], onSelect, onCho
       }}><ArrowLeft size={20} strokeWidth={ICON_STROKE} /></button>}<div {...stylex.props(styles.titleText)}><h2 {...stylex.props(styles.title)}>{activeLocation ? activeLocation.root.name : 'Add to message'}</h2>{activeLocation?.path && <p {...stylex.props(styles.path)}>{activeLocation.path}</p>}</div></div>
       <IconButton label="Close" onClick={onClose}><X size={22} strokeWidth={ICON_STROKE} aria-hidden="true" /></IconButton>
     </header>
-    <div {...stylex.props(styles.actions)}><Button size="compact" onClick={() => { onChooseFiles(); onClose(); }}><ImagePlus size={17} />Upload files</Button><Button size="compact" onClick={() => { onChooseFolder(); onClose(); }}><FolderOpen size={17} />Upload folder</Button></div>
+    <div {...stylex.props(styles.actions)}><Button size="compact" onClick={() => { onChooseFiles(); onClose(); }}><FileUp size={17} />Upload files</Button><Button size="compact" onClick={() => { onChooseFolder(); onClose(); }}><FolderOpen size={17} />Upload folder</Button></div>
     <label {...stylex.props(styles.search)}><Search size={18} strokeWidth={ICON_STROKE} aria-hidden="true" /><span {...stylex.props(styles.srOnly)}>Search context</span><input autoFocus value={query} placeholder="Search tabs, files, and skills" {...stylex.props(styles.searchInput)} onChange={event => setQuery(event.target.value)} /></label>
     {error && <p role="status" {...stylex.props(styles.error)}>{error}</p>}
     <div {...stylex.props(styles.list)}>
