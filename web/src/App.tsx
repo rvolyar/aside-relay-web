@@ -122,6 +122,7 @@ export function App() {
     });
   }
   const [keyboardSize, setKeyboardSize] = useState<'closed' | 'normal' | 'compact'>('closed');
+  const [composerActivitySlot, setComposerActivitySlot] = useState<HTMLDivElement | null>(null);
   const [localToasts, setLocalToasts] = useState<Toast[]>([]);
   const localToastIdRef = useRef(0);
   const listRef = useRef<VirtuosoHandle>(null);
@@ -321,7 +322,6 @@ export function App() {
       }
       root.style.setProperty('--keyboard-tools-display', isKeyboardVisible ? 'flex' : 'none');
       root.style.setProperty('--chat-browser-display', isKeyboardVisible ? 'none' : 'flex');
-      root.style.setProperty('--workspace-tools-display', isKeyboardVisible && viewport.height < 320 ? 'none' : 'flex');
       if (isKeyboardVisible) root.style.setProperty('--composer-bottom-padding', '6px');
       // iOS can show its hardware-keyboard toolbar without resizing the visual viewport.
       else if (accessory) root.style.setProperty('--composer-bottom-padding', 'max(64px, env(safe-area-inset-bottom))');
@@ -387,8 +387,8 @@ export function App() {
         {!isMobileLayout && browserPreview}
       </div>
       {isMobileLayout && browserPreview}
-      {chat.isReady && !chat.isOpening && !chat.isShowingCachedHistory && !chat.authError && <SessionWorkspace chat={chat} notify={notify} onOpenSession={openSession} onOutputs={() => openPanel('files')} onStateChange={setWorkspaceState} />}
-      <Composer runOptions={runOptions} chat={chat} onBrowser={() => openPanel('browser')} draft={draft} draftKey={draftKey} setDraft={setDraft} revision={revision} notify={notify} textSize={textSize} uiFont={appearance.uiFont} keyboardSize={keyboardSize} />
+      {chat.isReady && !chat.isOpening && !chat.isShowingCachedHistory && !chat.authError && <SessionWorkspace chat={chat} notify={notify} onOpenSession={openSession} onOutputs={() => openPanel('files')} onStateChange={setWorkspaceState} compactToolbarTarget={keyboardSize === 'closed' ? null : composerActivitySlot} largeText={textSize >= 175} />}
+      <Composer runOptions={runOptions} chat={chat} onBrowser={() => openPanel('browser')} draft={draft} draftKey={draftKey} setDraft={setDraft} revision={revision} notify={notify} textSize={textSize} uiFont={appearance.uiFont} keyboardSize={keyboardSize} activitySlotRef={setComposerActivitySlot} />
     </main>
     {isDrawer && <Drawer onClose={() => { setMenuSession(undefined); setDrawer(false); }}><Sidebar chat={chat} drafts={drafts} metadata={sidebarMetadata} isDrawer onClose={() => { setMenuSession(undefined); setDrawer(false); }} onNew={newChat} onNewIncognito={newIncognitoChat} onOpen={openSession} onSettings={() => openPanel('settings')} onBrowser={() => openPanel('browser')} onMenu={setMenuSession} /></Drawer>}
     <AnimatePresence mode="wait">
@@ -492,6 +492,9 @@ function Drawer({ children, onClose }: { children: React.ReactNode; onClose: () 
   const shouldReduceMotion = useReducedMotion();
   useLayoutEffect(() => {
     const dialog = ref.current;
+    const active = document.activeElement;
+    // The native dialog remembers the focused element when it opens.
+    if (active instanceof HTMLTextAreaElement && active.id === 'draft') active.blur();
     const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (dialog && !dialog.open) { dialog.showModal(); focusDialogSurface(dialog); }
     return () => {

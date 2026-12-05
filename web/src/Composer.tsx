@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefCallback } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import { ArrowUp, FileAudio, FileText, FileVideo, Mic, Plus, Square, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
@@ -20,8 +20,9 @@ const COMPACT_DRAFT_HEIGHT = 28;
 const MAX_DRAFT_HEIGHT = 160;
 const METER_BARS = 20;
 
-export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision, notify, textSize, uiFont, keyboardSize, runOptions }: {
+export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision, notify, textSize, uiFont, keyboardSize, runOptions, activitySlotRef }: {
   chat: UseChat; onBrowser: () => void; draft: string; draftKey: string; setDraft: (value: string) => void; revision: number; notify: (text: string, kind?: 'error' | 'success') => void; textSize: number; uiFont: string; keyboardSize: 'closed' | 'normal' | 'compact'; runOptions?: RunOptions;
+  activitySlotRef: RefCallback<HTMLDivElement>;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const modelSelection = useModelSelection(chat, notify);
@@ -61,8 +62,9 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
   }, [chat.request, chat.isReady, chat.authError]);
   const [isAddingContext, setAddingContext] = useState(false);
   const isNewChat = !chat.sessionId;
-  const isCompactKeyboard = keyboardSize === 'compact';
-  const isExpanded = keyboardSize === 'normal' || hasFocus && matchMedia('(pointer: fine)').matches;
+  const isMobileKeyboard = keyboardSize !== 'closed';
+  const draftHeightLimit = keyboardSize === 'compact' ? 48 : isMobileKeyboard ? 76 : MAX_DRAFT_HEIGHT;
+  const isExpanded = hasFocus && matchMedia('(pointer: fine)').matches;
   const isInputDisabled = !chat.isReady || (chat.isOpening && !chat.isShowingCachedHistory) || !!chat.authError;
   const dictation = useVoiceDictation(chat.request, chat.isReady && !chat.authError, chat.isOpening, draftKey, revision);
   const dictationState = dictation.state;
@@ -83,15 +85,15 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
     const restored = chat.recoveredAttachments.map(upload => ({ key: crypto.randomUUID(), preview: upload.mime.startsWith('image/') ? upload.url : undefined, name: upload.name, mime: upload.mime, upload }));
     updateAttachments(draftKey, current => [...current, ...restored].slice(0, MAX_ATTACHMENTS));
   }, [chat.recoveredAttachments]);
-  useEffect(() => {
-    if (!document.querySelector(OPEN_DIALOG_SELECTOR)) input.current?.focus({ preventScroll: true });
-  }, [revision]);
+  useLayoutEffect(() => {
+    if (input.current === document.activeElement) input.current?.blur();
+  }, [draftKey, revision]);
   useEffect(() => () => {
     [...[...attachmentDraftsRef.current.values()].flatMap(items => items.flatMap(attachment => attachment.preview ? [attachment.preview] : [])), ...pendingPreviewRevokesRef.current, ...submittedPreviewRevokesRef.current.keys()].forEach(preview => URL.revokeObjectURL(preview));
     submittedPreviewRevokesRef.current.clear();
   }, []);
-  function resizeInput() { if (input.current) { input.current.style.height = 'auto'; input.current.style.height = Math.min(input.current.scrollHeight, MAX_DRAFT_HEIGHT) + 'px'; } }
-  useLayoutEffect(resizeInput, [draft, textSize, uiFont, isExpanded, dictationState?.phase]);
+  function resizeInput() { if (input.current) { input.current.style.height = 'auto'; input.current.style.height = Math.min(input.current.scrollHeight, draftHeightLimit) + 'px'; } }
+  useLayoutEffect(resizeInput, [draft, textSize, uiFont, isExpanded, draftHeightLimit, dictationState?.phase]);
   useEffect(() => {
     const area = input.current; if (!area) return;
     let width = area.clientWidth;
@@ -99,7 +101,7 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
     observer.observe(area);
     document.fonts.addEventListener('loadingdone', resizeInput);
     return () => { observer.disconnect(); document.fonts.removeEventListener('loadingdone', resizeInput); };
-  }, [isExpanded]);
+  }, [isExpanded, draftHeightLimit, isDictating]);
   const hasIncompleteUpload = attachments.some(attachment => !attachment.upload);
   const hasFailedUpload = attachments.some(attachment => attachment.hasError);
   const hasInput = draft.length > 0 || attachments.length > 0;
@@ -262,10 +264,11 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
     if (moveFocus) requestAnimationFrame(() => micButton.current?.focus({ preventScroll: true }));
   }
 
-  return <footer id="composer" {...stylex.props(styles.footer, isExpanded && styles.expandedFooter)} onFocusCapture={() => setFocus(true)} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocus(false); }}>
-    <div {...stylex.props(styles.tools, isNewChat && styles.newChatTools)}>
-      <span {...stylex.props(styles.tapTarget, isNewChat && styles.browserWhenComposerActive)}><motion.button type="button" aria-haspopup="dialog" aria-label="Open browser" {...stylex.props(styles.browser, ui.glass)} whileTap={shouldReduceMotion ? undefined : { scale: .96 }} onPointerDown={event => { if (event.pointerType === 'touch') { event.preventDefault(); onBrowser(); } }} onClick={onBrowser}><BrowserIcon size={17} /><span>Browser</span></motion.button><HapticTarget onTap={onBrowser} /></span>
-      <ModelPicker selection={modelSelection} disabled={!chat.isReady || chat.isOpening || chat.isShowingCachedHistory || chat.isSending || !!chat.authError} isRunning={chat.isRunning} />
+  return <footer id="composer" {...stylex.props(styles.footer, !isMobileKeyboard && styles.narrowFooter, isExpanded && styles.expandedFooter, isMobileKeyboard && styles.keyboardFooter)} onFocusCapture={() => setFocus(true)} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocus(false); }}>
+    <div {...stylex.props(styles.tools, isNewChat && styles.newChatTools, isMobileKeyboard && styles.keyboardTools)}>
+      <div ref={activitySlotRef} {...stylex.props(styles.activitySlot)} />
+      <span {...stylex.props(styles.tapTarget, isNewChat && styles.browserWhenComposerActive)}><motion.button type="button" aria-haspopup="dialog" aria-label="Open browser" {...stylex.props(styles.browser, ui.glass, isMobileKeyboard && styles.keyboardBrowser)} whileTap={shouldReduceMotion ? undefined : { scale: .96 }} onPointerDown={event => { if (event.pointerType === 'touch') { event.preventDefault(); onBrowser(); } }} onClick={onBrowser}><span {...stylex.props(styles.toolIcon)}><BrowserIcon size={17} /></span><span {...stylex.props(isMobileKeyboard && styles.keyboardBrowserLabel, isMobileKeyboard && textSize >= 175 && styles.largeBrowserLabel)}>Browser</span></motion.button><HapticTarget onTap={onBrowser} /></span>
+      <ModelPicker selection={modelSelection} disabled={!chat.isReady || chat.isOpening || chat.isShowingCachedHistory || chat.isSending || !!chat.authError} isRunning={chat.isRunning} compact={isMobileKeyboard} />
     </div>
     <form {...stylex.props(styles.composer, ui.glass, isExpanded && styles.expandedComposer)} onSubmit={event => { event.preventDefault(); void submit(); }} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); attachTransferredFiles(event.dataTransfer); }}>
       <AnimatePresence initial={false} onExitComplete={flushPreviewRevokes}>
@@ -276,7 +279,7 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
       {hasFailedUpload && <p role="status" {...stylex.props(styles.uploadWarning)}>Remove failed attachments before sending.</p>}
       {dictationState?.phase === 'error' && <div {...stylex.props(styles.dictationWarning)}><span id="dictation-error" role="alert">{dictationState.message}</span><IconButton label="Dismiss dictation error" onClick={() => dictation.cancel()}><X size={16} strokeWidth={ICON_STROKE} /></IconButton></div>}
       {!isDictating && <div {...stylex.props(styles.inputActions)}><IconButton haptic label="Add to message" aria-haspopup="dialog" style={{ width: 36, height: 36 }} disabled={isInputDisabled} onClick={() => setAddingContext(true)}><Plus size={24} strokeWidth={ICON_STROKE} /></IconButton></div>}
-      <textarea ref={input} id="draft" aria-label="Message" placeholder={chat.authError ? 'Connect in Settings' : chat.isRunning ? 'Follow up' : 'Message'} rows={1} value={draft} disabled={isInputDisabled} {...stylex.props(styles.input, isExpanded && styles.expandedInput, isCompactKeyboard && styles.shortInput, isDictating && styles.dictationDraft, isDictating && dictationState.phase !== 'transcribing' && !draft && styles.hiddenDraft)} onChange={event => { draftRef.current = event.target.value; setDraft(event.target.value); }} onPaste={event => { if (attachTransferredFiles(event.clipboardData)) event.preventDefault(); }} onKeyDown={event => { if (event.key === 'Enter' && !isDictating && !event.shiftKey && !event.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) { event.preventDefault(); submit(); } }} />
+      <textarea ref={input} id="draft" aria-label="Message" placeholder={chat.authError ? 'Connect in Settings' : chat.isRunning ? 'Follow up' : 'Message'} rows={1} value={draft} disabled={isInputDisabled} {...stylex.props(styles.input, isExpanded && styles.expandedInput, isDictating && styles.dictationDraft, isDictating && dictationState.phase !== 'transcribing' && !draft && styles.hiddenDraft)} onChange={event => { draftRef.current = event.target.value; setDraft(event.target.value); }} onPaste={event => { if (attachTransferredFiles(event.clipboardData)) event.preventDefault(); }} onKeyDown={event => { if (event.key === 'Enter' && !isDictating && !event.shiftKey && !event.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) { event.preventDefault(); submit(); } }} />
       {isDictating ? <div role="group" aria-label="Voice dictation" {...stylex.props(styles.dictationRow)}>
         <IconButton haptic={cancelDictation} ref={cancelDictationButton} label="Cancel dictation" style={{ width: 38, height: 38 }} onClick={event => cancelDictation(event.detail === 0)}><X size={20} strokeWidth={ICON_STROKE} aria-hidden="true" /></IconButton>
         {dictationState.phase === 'recording' ? <>
@@ -352,17 +355,24 @@ async function resizeImage(file: File) {
 }
 
 const styles = stylex.create({
-  footer: { flexShrink: 0, width: '100%', backgroundColor: tokens.canvas, padding: '6px max(32px, env(safe-area-inset-right)) var(--composer-bottom-padding, max(18px, env(safe-area-inset-bottom))) max(32px, env(safe-area-inset-left))', '@media (max-width: 375px)': { paddingLeft: 20, paddingRight: 20 } },
+  footer: { flexShrink: 0, width: '100%', backgroundColor: tokens.canvas, padding: '6px max(32px, env(safe-area-inset-right)) var(--composer-bottom-padding, max(18px, env(safe-area-inset-bottom))) max(32px, env(safe-area-inset-left))' },
+  narrowFooter: { '@media (max-width: 375px)': { paddingLeft: 20, paddingRight: 20 } },
   expandedFooter: { paddingLeft: 'max(16px, env(safe-area-inset-left))', paddingRight: 'max(16px, env(safe-area-inset-right))' },
+  keyboardFooter: { paddingTop: 3, paddingLeft: 'max(12px, env(safe-area-inset-left))', paddingRight: 'max(12px, env(safe-area-inset-right))' },
   tools: { display: 'var(--composer-tools-display, none)', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 10, minWidth: 0 },
   newChatTools: { display: 'flex' },
+  keyboardTools: { display: 'flex', gap: 6, marginBottom: 5 },
+  activitySlot: { display: { default: 'flex', ':empty': 'none' }, flexShrink: 0 },
   browserWhenComposerActive: { display: 'var(--composer-tools-display, none)' },
   composer: { display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr) auto', alignItems: 'center', width: '100%', maxWidth: 736, margin: '0 auto', borderRadius: 30, padding: '2px 4px', minWidth: 0, pointerEvents: 'auto' },
   expandedComposer: { borderRadius: 28, padding: 8 },
   input: { display: 'block', width: '100%', resize: 'none', borderWidth: 0, backgroundColor: 'transparent', color: tokens.text, fontSize: '1rem', lineHeight: 1.5, minHeight: COMPACT_DRAFT_HEIGHT, maxHeight: MAX_DRAFT_HEIGHT, overflowY: 'auto', overflowWrap: 'anywhere', padding: '2px 4px', '::placeholder': { color: tokens.muted } },
-  shortInput: { maxHeight: 48 },
   expandedInput: { order: -1, gridColumn: '1 / -1', minHeight: 44, padding: '8px 10px 12px' },
   browser: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 32, padding: '0 10px', borderRadius: 24, color: tokens.text, fontSize: '.6875rem', fontWeight: 500, pointerEvents: 'auto' },
+  keyboardBrowser: { minHeight: 34, paddingInline: 9, maxWidth: 'min(120px, 23vw)' },
+  keyboardBrowserLabel: { display: { default: 'block', '@media (max-width: 350px)': 'none' }, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  largeBrowserLabel: { display: { default: 'block', '@media (max-width: 420px)': 'none' } },
+  toolIcon: { flexShrink: 0, display: 'flex' },
   inputActions: { display: 'flex', alignItems: 'center', gap: 0 },
   submitActions: { display: 'flex', gridColumn: 3, alignItems: 'center', gap: 4, minWidth: 0 },
   dictationRow: { gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, minHeight: 38 },

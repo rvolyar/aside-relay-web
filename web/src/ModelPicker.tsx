@@ -102,8 +102,8 @@ function configureModel(model: AvailableModel, current: ModelConfig): ModelConfi
     fastMode: model.supportsFastMode && current.fastMode };
 }
 
-export function ModelPicker({ selection, disabled, isRunning }: {
-  selection: ReturnType<typeof useModelSelection>; disabled: boolean; isRunning: boolean;
+export function ModelPicker({ selection, disabled, isRunning, compact }: {
+  selection: ReturnType<typeof useModelSelection>; disabled: boolean; isRunning: boolean; compact?: boolean;
 }) {
   const [isOpen, setOpen] = useState(false);
   const current = selection.items.find(model => model.id === selection.current?.modelId && model.provider === selection.current.provider);
@@ -114,8 +114,8 @@ export function ModelPicker({ selection, disabled, isRunning }: {
   const open = () => { selection.reload(); setOpen(true); };
 
   return <>
-    <HapticPress disabled={disabled || selection.isUpdating} onTap={open}><button type="button" aria-label={'Choose model, ' + name + (thinkingLabel ? ', ' + thinkingLabel : '')} aria-haspopup="dialog" aria-expanded={isOpen} disabled={disabled || selection.isUpdating} {...stylex.props(styles.trigger, ui.glass)} onPointerDown={event => { if (event.pointerType === 'touch') { event.preventDefault(); if (!disabled && !selection.isUpdating) open(); } }} onClick={open}>
-      <span {...stylex.props(styles.triggerText)}><span {...stylex.props(styles.name)}>{name}</span>{thinkingLabel && <span {...stylex.props(styles.effort)}>{thinkingLabel}</span>}</span><ChevronDown size={13} strokeWidth={ICON_STROKE} aria-hidden="true" />
+    <HapticPress disabled={disabled || selection.isUpdating} onTap={open}><button type="button" aria-label={'Choose model, ' + name + (thinkingLabel ? ', ' + thinkingLabel : '')} aria-haspopup="dialog" aria-expanded={isOpen} disabled={disabled || selection.isUpdating} {...stylex.props(styles.trigger, ui.glass, compact && styles.compactTrigger)} onPointerDown={event => { if (event.pointerType === 'touch') { event.preventDefault(); if (!disabled && !selection.isUpdating) open(); } }} onClick={open}>
+      <span {...stylex.props(styles.triggerText)}><span {...stylex.props(styles.name)}>{name}</span>{thinkingLabel && !compact && <span {...stylex.props(styles.effort)}>{thinkingLabel}</span>}</span><ChevronDown {...stylex.props(styles.chevron)} size={13} strokeWidth={ICON_STROKE} aria-hidden="true" />
     </button></HapticPress>
     <AnimatePresence>{isOpen && <Dialog key="models" title="Models" onClose={close}>
       {isRunning && <p {...stylex.props(styles.note)}>Applies to your next response.</p>}
@@ -148,6 +148,8 @@ function sortModels(models: AvailableModel[]) {
 
 const styles = stylex.create({
   trigger: { display: 'flex', alignItems: 'center', gap: 6, minHeight: 32, maxWidth: 190, minWidth: 0, padding: '0 10px', borderWidth: 0, borderRadius: 20, backgroundColor: { default: 'transparent', ':hover': tokens.hover }, color: tokens.muted, fontSize: '.6875rem', pointerEvents: 'auto', '@media (max-width: 375px)': { maxWidth: 172 } },
+  compactTrigger: { minHeight: 34, paddingInline: 9, maxWidth: { default: 'min(180px, 36vw)', '@media (max-width: 375px)': '36vw' } },
+  chevron: { flexShrink: 0 },
   name: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 },
   triggerText: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 },
   effort: { fontSize: '0.625rem' },

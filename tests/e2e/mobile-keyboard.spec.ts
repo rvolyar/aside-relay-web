@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, SESSION_A, test } from './fixture';
+import { expect, SESSION_A, SESSION_B, test } from './fixture';
 
 type ViewportValues = {
   width: number;
@@ -65,6 +65,106 @@ test.beforeEach(async ({ page }, testInfo) => {
 async function openChat(page: Page) {
   await page.goto(`/c/${SESSION_A}`);
   await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible();
+}
+
+test('opening and revisiting a conversation shows its latest reply without focusing its draft', async ({ page, mockAside }) => {
+  for (const [id, title] of [[SESSION_A, 'Alpha'], [SESSION_B, 'Bravo']]) {
+    const messages = mockAside.messages.get(id)!;
+    for (let seq = 2; seq < 62; seq++) {
+      messages.push({ seq, role: seq % 2 ? 'assistant' : 'user', ts: 1780000000000 + seq,
+        blocks: [{ type: 'text', text: `${title} message ${seq}` }] });
+    }
+  }
+  await openChat(page);
+  const draft = page.getByRole('textbox', { name: 'Message' });
+  const scroller = page.locator('#chatScroll');
+  const expectLatest = async (title: string) => {
+    await expect(scroller.getByText(`${title} message 61`, { exact: true })).toBeInViewport();
+    await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(3);
+    await expect(draft).not.toBeFocused();
+  };
+  await expectLatest('Alpha');
+  const screen = requiredViewport(page);
+  const resting = { ...screen, offsetTop: 0, innerHeight: screen.height, layoutHeight: screen.height };
+  await draft.tap();
+  await draft.fill('Keep this unsent draft');
+  await setViewport(page, { ...resting, height: screen.height - 280 });
+  await expectKeyboardLayout(page, 0, screen.height - 280);
+
+  async function selectChat(id: string) {
+    await page.getByRole('button', { name: 'Open conversations' }).tap();
+    await setViewport(page, resting);
+    await page.getByRole('dialog', { name: 'Conversation menu' }).locator(`button[data-session-id="${id}"]`).tap();
+    await expect(page).toHaveURL(new RegExp(`/c/${id}$`));
+    await expectKeyboardLayout(page, 0, screen.height);
+  }
+  await selectChat(SESSION_B);
+  await expectLatest('Bravo');
+  await selectChat(SESSION_A);
+  await expectLatest('Alpha');
+  await expect(draft).toHaveValue('Keep this unsent draft');
+});
+
+for (const width of [390, 320, 360]) {
+  test(`keyboard leaves activity, Browser, and model in one row at ${width}px`, async ({ page, mockAside }, testInfo) => {
+    const visibleHeight = width === 320 ? 250 : 370;
+    const useLargeTextAndHaptics = width === 360;
+    await page.setViewportSize({ width, height: 780 });
+    if (useLargeTextAndHaptics) await page.addInitScript(() => {
+      localStorage.setItem('asideTextSize', '200');
+      localStorage.setItem('asideRelaySendHaptics', 'on');
+    });
+    mockAside.workspace = {
+      status: 'suspended',
+      summary: 'Reviewed the source material.',
+      children: [{ id: SESSION_B, title: 'Compare sources', status: 'running' }],
+      todos: [{ id: 'check', title: 'Check the latest reply', status: 'in_progress' }],
+      outputs: [{ id: 'result', name: 'result.txt' }],
+      suspension: { kind: 'approval', toolCallId: 'test-browser-approval', request: { scope: { type: 'browser', action: 'read' } } },
+    };
+    await openChat(page);
+    const footer = page.locator('#composer');
+    const draft = page.getByRole('textbox', { name: 'Message' });
+    const workspace = page.getByRole('complementary', { name: 'Session workspace' });
+    await expect(workspace.getByRole('button', { name: /Open agents/ })).toBeVisible();
+    await draft.tap();
+    await draft.fill('Short reply');
+    await setViewport(page, { width, height: visibleHeight, offsetTop: 0, innerHeight: 780, layoutHeight: 780 });
+    await expectKeyboardLayout(page, 0, visibleHeight);
+
+    const activity = footer.getByRole('button', { name: /Activity, 1 agent, 1 active/ });
+    const browser = footer.getByRole('button', { name: 'Open browser' });
+    const model = footer.getByRole('button', { name: /Choose model/ });
+    const send = footer.getByRole('button', { name: 'Send message' });
+    for (const control of [activity, browser, model, send]) await expect(control).toBeInViewport({ ratio: 1 });
+    const row = (await Promise.all([activity, browser, model].map(control => control.boundingBox()))).map(box => box!);
+    for (const box of row) {
+      expect(box.y).toBeCloseTo(row[0].y, 0);
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+    expect(Math.abs((await send.boundingBox())!.y - (await draft.boundingBox())!.y)).toBeLessThan(8);
+    expect((await footer.boundingBox())!.height).toBeLessThan(useLargeTextAndHaptics ? 112 : 95);
+    await expect(workspace.getByRole('button', { name: 'Approval needed Respond' })).toBeVisible();
+    await expect(workspace.getByRole('button', { name: /Open agents/ })).toHaveCount(0);
+    await testInfo.attach('compact composer', { body: await footer.screenshot(), contentType: 'image/png' });
+
+    await draft.fill('Keep typing on a small screen\n'.repeat(12));
+    await expect.poll(async () => (await draft.boundingBox())!.height).toBeLessThanOrEqual(width === 320 ? 48 : 76);
+    await expect.poll(() => draft.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+    if (useLargeTextAndHaptics) await activity.locator('xpath=following-sibling::input[@data-haptic-target]').tap();
+    else await activity.tap();
+    const details = page.getByRole('dialog', { name: 'Activity' });
+    await expect(details.getByText('Compare sources')).toBeVisible();
+    await expect(details.getByText('Check the latest reply')).toBeVisible();
+    await expect(details.getByText('Reviewed the source material.')).toBeVisible();
+    await expect(details.getByRole('button', { name: 'View outputs (1)' })).toBeVisible();
+    await setViewport(page, { width, height: 780, offsetTop: 0, innerHeight: 780, layoutHeight: 780 });
+    await details.getByRole('button', { name: 'Open & follow up' }).tap();
+    await expect(page).toHaveURL(new RegExp(`/c/${SESSION_B}$`));
+    await expect(details).toBeHidden();
+    await expect(draft).not.toBeFocused();
+  });
 }
 
 test('keyboard panning keeps the fixed header and composer inside the visible viewport', async ({ page }) => {

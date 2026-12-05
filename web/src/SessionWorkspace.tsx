@@ -1,8 +1,9 @@
 import { APP_NAME } from './brand';
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import * as stylex from '@stylexjs/stylex';
 import { AnimatePresence } from 'motion/react';
-import { Check, CheckCircle2, Circle, CircleDot, Files, ListTodo, LoaderCircle, MessageSquareMore } from 'lucide-react';
+import { Activity, Check, CheckCircle2, Circle, CircleDot, Files, ListTodo, LoaderCircle, MessageSquareMore } from 'lucide-react';
 import type { UseChat } from './types';
 import { Button } from './Button';
 import { Dialog, DialogActions, DialogDescription } from './Dialog';
@@ -61,14 +62,16 @@ export type SessionWorkspaceState = {
   outputs: WorkspaceOutput[];
 };
 
-type WorkspacePanel = 'agents' | 'todos' | 'summary' | { suspensionKey: string };
+type WorkspacePanel = 'activity' | 'agents' | 'todos' | 'summary' | { suspensionKey: string };
 
-export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onStateChange }: {
+export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onStateChange, compactToolbarTarget, largeText }: {
   chat: UseChat;
   notify: (message: string, kind?: 'error' | 'success') => void;
   onOpenSession: (sessionId: string) => void;
   onOutputs?: () => void;
   onStateChange?: (state: SessionWorkspaceState | undefined) => void;
+  compactToolbarTarget: HTMLElement | null;
+  largeText: boolean;
 }) {
   const [state, setState] = useState<SessionWorkspaceState>();
   const [panel, setPanel] = useState<WorkspacePanel>();
@@ -77,6 +80,7 @@ export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onSta
   const [customAnswers, setCustomAnswers] = useState<Record<string, string>>({});
   const [customAnswer, setCustomAnswer] = useState('');
   const [isAlwaysAllowed, setAlwaysAllowed] = useState(false);
+  const activityButton = useRef<HTMLButtonElement>(null);
   const suspensionRevisionRef = useRef(0);
   const resolvingRevisionRef = useRef<number | undefined>(undefined);
   const sessionId = chat.sessionId;
@@ -160,7 +164,7 @@ export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onSta
   }), [state?.agents]);
   const completedTodos = state?.todos.filter(todo => todo.status === 'completed').length ?? 0;
   const hasToolbar = !!state && (state.agents.length > 0 || state.todos.length > 0 || state.outputs.length > 0 || !!state.summary);
-  if (!sessionId || !state || (!state.suspension && !hasToolbar)) return undefined;
+  if (!sessionId || state?.sessionId !== sessionId || (!state.suspension && !hasToolbar)) return undefined;
 
   async function resolve(response: Record<string, unknown>) {
     await runSuspensionCommand({ command: 'resolve-suspension', response }, 'Response sent.');
@@ -210,21 +214,42 @@ export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onSta
   const suspension = state.suspension;
   const openedSuspension = typeof panel === 'object' && suspension?.key === panel.suspensionKey ? suspension : undefined;
   const openedPanel = typeof panel === 'string' ? panel : openedSuspension ? 'suspension' : undefined;
-  return <aside aria-label="Session workspace" {...stylex.props(styles.workspace)}>
-    {suspension && <button type="button" {...stylex.props(styles.attention)} onClick={() => setPanel({ suspensionKey: suspension.key })}><MessageSquareMore size={16} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>{suspension.title}</span><strong>{suspension.requiresHost ? 'Review' : 'Respond'}</strong></button>}
-    {hasToolbar && <div {...stylex.props(styles.toolbar)}>
-      {state.agents.length > 0 && <HapticPress><button type="button" {...stylex.props(styles.chip)} aria-label={`Open agents, ${agentCounts.active} active, ${agentCounts.complete} complete, ${agentCounts.failed} failed`} onClick={() => setPanel('agents')}><AsideIcon size={15} /><span>{state.agents.length} {state.agents.length === 1 ? 'agent' : 'agents'}{agentCounts.active > 0 ? ` · ${agentCounts.active} active` : ''}</span>{agentCounts.active > 0 && <LoaderCircle size={13} {...stylex.props(styles.spinner)} aria-hidden="true" />}</button></HapticPress>}
-      {state.todos.length > 0 && <HapticPress><button type="button" {...stylex.props(styles.chip)} aria-label={`Open tasks, ${completedTodos} of ${state.todos.length} complete`} onClick={() => setPanel('todos')}><ListTodo size={15} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>{completedTodos}/{state.todos.length} tasks</span></button></HapticPress>}
-      {state.summary && <HapticPress><button type="button" {...stylex.props(styles.chip)} onClick={() => setPanel('summary')}>Details</button></HapticPress>}
-      {state.outputs.length > 0 && onOutputs && <HapticPress><button type="button" {...stylex.props(styles.chip)} onClick={onOutputs}><Files size={15} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>{state.outputs.length} outputs</span></button></HapticPress>}
-    </div>}
-    <AnimatePresence>{openedPanel && <Dialog key={openedPanel} title={openedPanel === 'agents' ? 'Agents' : openedPanel === 'todos' ? 'Tasks' : openedSuspension?.title ?? 'Session details'} onClose={() => setPanel(undefined)}>
+  const agentLabel = state.agents.length ? `${state.agents.length} ${state.agents.length === 1 ? 'agent' : 'agents'}` : '';
+  const openActivity = () => {
+    activityButton.current?.focus({ preventScroll: true });
+    setPanel('activity');
+  };
+  return <>
+    {(suspension || hasToolbar && !compactToolbarTarget) && <aside aria-label="Session workspace" {...stylex.props(styles.workspace)}>
+      {suspension && <button type="button" {...stylex.props(styles.attention)} onClick={() => setPanel({ suspensionKey: suspension.key })}><MessageSquareMore size={16} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>{suspension.title}</span><strong>{suspension.requiresHost ? 'Review' : 'Respond'}</strong></button>}
+      {hasToolbar && !compactToolbarTarget && <div {...stylex.props(styles.toolbar)}>
+        {agentLabel && <HapticPress><button type="button" {...stylex.props(styles.chip)} aria-label={`Open agents, ${agentCounts.active} active, ${agentCounts.complete} complete, ${agentCounts.failed} failed`} onClick={() => setPanel('agents')}><AsideIcon size={15} /><span>{agentLabel}{agentCounts.active > 0 ? ` · ${agentCounts.active} active` : ''}</span>{agentCounts.active > 0 && <LoaderCircle size={13} {...stylex.props(styles.spinner)} aria-hidden="true" />}</button></HapticPress>}
+        {state.todos.length > 0 && <HapticPress><button type="button" {...stylex.props(styles.chip)} aria-label={`Open tasks, ${completedTodos} of ${state.todos.length} complete`} onClick={() => setPanel('todos')}><ListTodo size={15} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>{completedTodos}/{state.todos.length} tasks</span></button></HapticPress>}
+        {state.summary && <HapticPress><button type="button" {...stylex.props(styles.chip)} onClick={() => setPanel('summary')}>Details</button></HapticPress>}
+        {state.outputs.length > 0 && onOutputs && <HapticPress><button type="button" {...stylex.props(styles.chip)} onClick={onOutputs}><Files size={15} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>{state.outputs.length} outputs</span></button></HapticPress>}
+      </div>}
+    </aside>}
+    {hasToolbar && compactToolbarTarget && createPortal(<HapticPress onTap={openActivity}>
+      <button ref={activityButton} type="button" aria-haspopup="dialog" aria-label={agentLabel ? `Activity, ${agentLabel}, ${agentCounts.active} active` : 'Activity'} {...stylex.props(styles.chip, styles.compactChip, largeText && styles.largeCompactChip)}
+        onPointerDown={event => { if (event.pointerType === 'touch') { event.preventDefault(); openActivity(); } }} onClick={openActivity}>
+        {agentLabel ? <AsideIcon size={15} /> : <Activity size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />}
+        <span {...stylex.props(styles.compactLabel)}>{agentLabel || 'Activity'}</span>
+        {agentCounts.active > 0 && <LoaderCircle size={12} {...stylex.props(styles.spinner)} aria-hidden="true" />}
+      </button>
+    </HapticPress>, compactToolbarTarget)}
+    <AnimatePresence>{openedPanel && <Dialog key={openedPanel} title={openedPanel === 'activity' ? 'Activity' : openedPanel === 'agents' ? 'Agents' : openedPanel === 'todos' ? 'Tasks' : openedSuspension?.title ?? 'Session details'} onClose={() => setPanel(undefined)}>
+      {openedPanel === 'activity' && <div {...stylex.props(styles.activityDetails)}>
+        {state.agents.length > 0 && <section aria-label="Agents"><h3 {...stylex.props(styles.sectionTitle)}>Agents</h3><AgentPanel agents={state.agents} onOpenSession={onOpenSession} /></section>}
+        {state.todos.length > 0 && <section aria-label="Tasks"><h3 {...stylex.props(styles.sectionTitle)}>Tasks</h3><TodoPanel todos={state.todos} /></section>}
+        {state.summary && <section aria-label="Details"><h3 {...stylex.props(styles.sectionTitle)}>Details</h3><DialogDescription>{state.summary}</DialogDescription></section>}
+        {state.outputs.length > 0 && onOutputs && <Button size="compact" onClick={() => { setPanel(undefined); onOutputs(); }}><Files size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />View outputs ({state.outputs.length})</Button>}
+      </div>}
       {openedPanel === 'agents' && <AgentPanel agents={state.agents} onOpenSession={onOpenSession} />}
       {openedPanel === 'todos' && <TodoPanel todos={state.todos} />}
       {openedSuspension && <SuspensionPanel suspension={openedSuspension} answers={answers} customAnswers={customAnswers} customAnswer={customAnswer} isAlwaysAllowed={isAlwaysAllowed} isResolving={isResolving} onAnswer={(id, values) => setAnswers(current => ({ ...current, [id]: values }))} onQuestionCustomAnswer={(id, value) => setCustomAnswers(current => ({ ...current, [id]: value }))} onCustomAnswer={setCustomAnswer} onAlwaysAllowed={setAlwaysAllowed} onResolve={resolve} onCancelQuestion={cancelQuestion} />}
       {openedPanel === 'summary' && <DialogDescription>{state.summary}</DialogDescription>}
     </Dialog>}</AnimatePresence>
-  </aside>;
+  </>;
 }
 
 function AgentPanel({ agents, onOpenSession }: {
@@ -414,8 +439,12 @@ function parseOutput(value: unknown, index: number): WorkspaceOutput[] {
 
 const styles = stylex.create({
   workspace: { flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: '4px max(16px, env(safe-area-inset-right)) 2px max(16px, env(safe-area-inset-left))' },
-  toolbar: { display: 'var(--workspace-tools-display, flex)', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 6, maxWidth: '100%', pointerEvents: 'auto' },
+  toolbar: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 6, maxWidth: '100%', pointerEvents: 'auto' },
   chip: { display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 34, minWidth: 0, padding: '6px 11px', borderWidth: 1, borderStyle: 'solid', borderColor: tokens.glassBorder, borderRadius: 999, backgroundColor: tokens.surface, color: tokens.text, fontSize: '0.75rem', fontWeight: 550, whiteSpace: 'nowrap' },
+  compactChip: { gap: 5, padding: '0 9px', fontSize: '.6875rem', maxWidth: 'min(150px, 29vw)' },
+  largeCompactChip: { maxWidth: { default: 'min(150px, 29vw)', '@media (max-width: 420px)': '37vw' } },
+  compactLabel: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' },
+  activityDetails: { display: 'grid', gap: 14 },
   attention: { display: 'flex', alignItems: 'center', gap: 8, width: 'min(100%, 440px)', minHeight: 40, padding: '8px 12px', borderWidth: 1, borderStyle: 'solid', borderColor: tokens.primary, borderRadius: 14, backgroundColor: tokens.surface, color: tokens.text, boxShadow: tokens.glassShadow, pointerEvents: 'auto', textAlign: 'left', fontSize: '0.8125rem' },
   spinner: { animationName: stylex.keyframes({ to: { transform: 'rotate(360deg)' } }), animationDuration: '1s', animationTimingFunction: 'linear', animationIterationCount: 'infinite' },
   list: { display: 'flex', flexDirection: 'column', gap: 10 },
