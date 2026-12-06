@@ -457,7 +457,10 @@ export function App() {
           <div {...stylex.props(styles.handoffHeading)}><BrowserIcon size={17} /><strong>Your turn in {activeHandoff.host}</strong></div>
           {activeHandoff.reason && <p {...stylex.props(styles.handoffCopy)}>{activeHandoff.reason}</p>}
           {handoffError && <p role="alert" {...stylex.props(styles.handoffCopy)}>{handoffError}</p>}
-          <div {...stylex.props(styles.handoffActions)}>
+          <div {...stylex.props(styles.handoffActions)} onMouseDown={event => {
+            // Keep the composer from resizing and moving the action before the click lands.
+            if (event.button === 0 && document.activeElement?.id === 'draft') event.preventDefault();
+          }}>
             <Button size="compact" variant="primary" aria-haspopup="dialog" disabled={handoffStatus === 'sending'} onClick={() => openPanel('browser', activeHandoff)}>Take over</Button>
             <Button size="compact" disabled={handoffStatus === 'sending'} onClick={() => void endBrowserHandoff(true)}>Hand back</Button>
             <Button size="compact" disabled={handoffStatus === 'sending'} onClick={() => void endBrowserHandoff(false)}>Cancel handoff</Button>

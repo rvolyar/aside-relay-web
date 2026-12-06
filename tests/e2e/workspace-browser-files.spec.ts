@@ -28,7 +28,7 @@ test('takeover opens the handoff tab and hands it back only on request', async (
   await expect(browser.getByRole('heading', { name: 'Sample handoff tab' })).toBeVisible();
   await expect(browser.getByRole('heading', { name: BROWSER_TAB_TITLE })).toHaveCount(0);
   await expect(browser.getByRole('link', { name: 'Open in your browser' })).toHaveCount(0);
-  await expect.poll(() => mockAside.calls.some(call => call.path.endsWith(`/tabs/${targetId}/shot`))).toBe(true);
+  await expect.poll(() => mockAside.calls.some(call => call.path.split('?')[0] === `/api/tabs/${targetId}/shot`)).toBe(true);
   await browser.getByRole('button', { name: 'Control browser page' }).click();
   await expect(browser.getByRole('heading', { name: 'Sample redirect' })).toBeVisible();
   expect(controls.map(url => [url.pathname, url.searchParams.get('session'), url.searchParams.get('all')])).toEqual([
