@@ -39,7 +39,7 @@ async def _call(procedure: str, value: dict, *, mutation: bool = False):
         status = error.response.status_code
         if status == 404:
             raise HTTPException(404, "Unknown conversation.") from error
-        if status == 400:
+        if status in (400, 409):
             raise HTTPException(409, "Aside rejected the request in its current state.") from error
         log.exception("native session call failed procedure=%s", procedure)
         raise HTTPException(502, "Aside could not complete the request.") from error
@@ -233,6 +233,8 @@ async def command_native_session(session_id: str, payload: dict):
         result = await _resolve_suspension(session, payload)
     elif command == "cancel-question":
         result = await _cancel_question(session, payload)
+    elif command == "end-browser-handoff":
+        result = await _end_browser_handoff(session, payload)
     elif command in ("branch", "edit-user-message"):
         result = await _message_command(session_id, command, payload)
     elif command == "set-incognito":
@@ -242,6 +244,25 @@ async def command_native_session(session_id: str, payload: dict):
     else:
         raise HTTPException(400, "Unsupported conversation command.")
     return {"result": result}
+
+
+async def _end_browser_handoff(session: dict, payload: dict):
+    tool_call_id = payload.get("toolCallId")
+    if (set(payload) != {"command", "toolCallId", "handBack"}
+            or not isinstance(tool_call_id, str) or not tool_call_id or len(tool_call_id) > 256
+            or type(payload.get("handBack")) is not bool):
+        raise HTTPException(400, "Invalid browser handoff response.")
+    tool_state = session.get("toolState")
+    handoff = tool_state.get("handoff") if isinstance(tool_state, dict) else None
+    if not isinstance(handoff, dict) or handoff.get("toolCallId") != tool_call_id:
+        raise HTTPException(409, "This browser handoff is no longer active.")
+    await _call("sessions.endHandoff", {
+        "accountId": ACCOUNT_ID,
+        "sessionId": session["id"],
+        "toolCallId": tool_call_id,
+        "handBack": payload["handBack"],
+    }, mutation=True)
+    return {"ok": True}
 
 
 async def _resolve_suspension(session: dict, payload: dict):

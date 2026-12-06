@@ -17,12 +17,13 @@ import { Button } from './Button';
 import { HAPTICS_STORAGE_KEY, HapticsContext, loadHapticsPreference } from './haptics';
 import { Dialog, DialogActions, DialogDescription } from './Dialog';
 import { BrowserLive } from './BrowserLive';
+import type { BrowserHandoff } from './browser';
 import { Settings } from './Settings';
 import { SessionWorkspace, type SessionWorkspaceState } from './SessionWorkspace';
 import { DiffFullscreenHost } from './DiffFullscreenHost';
 import { RenameConversation, SessionMenu, type SessionMenuTarget } from './SessionMenu';
 import { applyTheme, loadThemeMode, resolveTheme, loadAppearance, APPEARANCE_STORAGE_KEY, type Appearance, type ThemeMode, THEME_STORAGE_KEY, applyTextSize, loadTextSize, TEXT_SIZE_STORAGE_KEY, type Theme } from './theme';
-import { ICON_STROKE, SESSION_MENU_LABEL, DELETE_CONVERSATION_TITLE, OPEN_DIALOG_SELECTOR, Sheet, DialogBackdropReset, IconButton, focusDialogSurface, resolveDialogReturnFocus, trapDialogFocus, styles as ui } from './ui';
+import { ICON_STROKE, SESSION_MENU_LABEL, DELETE_CONVERSATION_TITLE, OPEN_DIALOG_SELECTOR, Sheet, BrowserIcon, DialogBackdropReset, IconButton, focusDialogSurface, resolveDialogReturnFocus, trapDialogFocus, styles as ui } from './ui';
 
 const loadMessages = () => import('./Messages');
 const Messages = lazy(() => loadMessages().then(module => ({ default: module.Messages })));
@@ -97,7 +98,10 @@ export function App() {
   const [sidechat, setSidechat] = useState<{ messageId: string; text: string }>();
   const [sidechatPrompt, setSidechatPrompt] = useState('');
   const [isStartingSidechat, setStartingSidechat] = useState(false);
-  const [browserTarget, setBrowserTarget] = useState<string>();
+  const [browserTarget, setBrowserTarget] = useState<string | BrowserHandoff>();
+  const [handoffResponse, setHandoffResponse] = useState<{ key: string; status: 'sending' | 'ended' | 'error' }>();
+  const [handoffSelection, setHandoffSelection] = useState<{ key: string; targetId: string }>();
+  const handoffRequestRef = useRef(false);
   const [deleteTarget, setDeleteTarget] = useState<Pick<ChatSession, 'id' | 'title'>>();
   const [zoom, setZoom] = useState<string>();
   const [drafts, setDrafts] = useState(loadDrafts);
@@ -196,7 +200,7 @@ export function App() {
     setMenuSession(undefined);
     setAddingContext(true);
   }
-  function openPanel(next: Panel, targetId?: string) { const sessionId = targetId ?? chat.sessionId; const path = next === 'browser' ? '/tabs' : next === 'files' && sessionId ? '/files?session=' + encodeURIComponent(sessionId) : '/' + next; setBrowserTarget(next === 'browser' ? targetId : undefined); if (next === 'files') setFilesSessionId(sessionId); setPanel(next); setDrawer(false); if (panel) history.replaceState({ panel: next }, '', path); else navigateRelay(path, { panel: next }); }
+  function openPanel(next: Panel, target?: string | BrowserHandoff) { const sessionId = typeof target === 'string' ? target : chat.sessionId; const path = next === 'browser' ? '/tabs' : next === 'files' && sessionId ? '/files?session=' + encodeURIComponent(sessionId) : '/' + next; setBrowserTarget(next === 'browser' ? target : undefined); if (next === 'files') setFilesSessionId(sessionId); setPanel(next); setDrawer(false); if (panel) history.replaceState({ panel: next }, '', path); else navigateRelay(path, { panel: next }); }
   function closePanel() { setPanel(undefined); setBrowserTarget(undefined); history.replaceState({}, '', chat.sessionId ? '/c/' + encodeURIComponent(chat.sessionId) : '/'); }
   function composeContext({ text }: { messageId: string; text: string }) { setDraft(current => `${text.split('\n').map(line => '> ' + line).join('\n')}\n\n${current}`); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('#draft')?.focus({ preventScroll: true })); }
   function askSidechat(context: { messageId: string; text: string }) { setSidechatPrompt(''); setSidechat(context); }
@@ -289,7 +293,7 @@ export function App() {
     };
   }, [isDrawer, isMobileLayout]);
   useEffect(() => {
-    const onPop = () => { setPanel(panelsByPath[location.pathname]); setFilesSessionId(new URLSearchParams(location.search).get('session') ?? undefined); setDrawer(false); setMenuSession(undefined); setAddingContext(false); };
+    const onPop = () => { setPanel(panelsByPath[location.pathname]); setBrowserTarget(undefined); setFilesSessionId(new URLSearchParams(location.search).get('session') ?? undefined); setDrawer(false); setMenuSession(undefined); setAddingContext(false); };
     window.addEventListener('popstate', onPop); return () => window.removeEventListener('popstate', onPop);
   }, []);
   useEffect(() => {
@@ -390,14 +394,45 @@ export function App() {
   }, []);
 
   const suspensionTitle = workspaceState?.sessionId === chat.sessionId ? workspaceState?.suspension?.title : undefined;
+  const reportedHandoff = workspaceState?.sessionId === chat.sessionId && !chat.isOpening && !chat.authError ? workspaceState?.browserHandoff : undefined;
+  const handoffKey = reportedHandoff ? `${chat.sessionId}:${reportedHandoff.toolCallId}` : undefined;
+  const handoffStatus = handoffResponse?.key === handoffKey ? handoffResponse?.status : undefined;
+  const activeHandoff = handoffStatus === 'ended' ? undefined : reportedHandoff;
+  const openedHandoff = typeof browserTarget === 'object' ? browserTarget : undefined;
+  const handoffError = handoffStatus === 'error' ? 'Could not end the handoff. Try again if it is still active.' : undefined;
+  const rememberedHandoffTarget = openedHandoff && handoffSelection?.key === handoffKey ? handoffSelection?.targetId : undefined;
+  const rememberHandoffTarget = useCallback((targetId: string) => {
+    if (handoffKey) setHandoffSelection({ key: handoffKey, targetId });
+  }, [handoffKey]);
+
+  async function endBrowserHandoff(handBack: boolean) {
+    if (!chat.sessionId || !activeHandoff || !handoffKey || handoffRequestRef.current) return;
+    handoffRequestRef.current = true;
+    setHandoffResponse({ key: handoffKey, status: 'sending' });
+    try {
+      await chat.request(`/api/native/sessions/${encodeURIComponent(chat.sessionId)}/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command: 'end-browser-handoff', toolCallId: activeHandoff.toolCallId, handBack }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      setHandoffResponse({ key: handoffKey, status: 'ended' });
+      notify(handBack ? 'Tab handed back to Aside.' : 'Browser handoff dismissed.');
+    } catch {
+      setHandoffResponse({ key: handoffKey, status: 'error' });
+    } finally {
+      handoffRequestRef.current = false;
+    }
+  }
+
   const isReconnecting = chat.isReady && !chat.isConnected && !chat.authError;
-  const statusText = suspensionTitle ?? (isReconnecting ? 'Reconnecting…'
+  const statusText = suspensionTitle ?? (activeHandoff ? 'Your turn in the browser' : isReconnecting ? 'Reconnecting…'
     : chat.isShowingCachedHistory ? chat.isOpening ? 'Updating…' : 'Cached messages'
     : runOptions?.mode === 'incognito' && !chat.sessionId ? 'Incognito'
     : chat.isRunning ? 'Working…'
     : workspaceState?.sessionId === chat.sessionId && workspaceState?.status === 'errored' ? 'Task failed' : APP_NAME);
 
-  const browserPreview = chat.sessionId && chat.isReady && !chat.isOpening && !chat.isShowingCachedHistory && !chat.authError && (
+  const browserPreview = chat.sessionId && chat.isReady && !chat.isOpening && !chat.isShowingCachedHistory && !chat.authError && !activeHandoff && (
     <BrowserLive key={chat.sessionId} sessionId={chat.sessionId} request={chat.request} compact={isMobileLayout}
       isBrowserOpen={panel === 'browser'} isVisible={!panel && !isDrawer && !menuSession && !deleteTarget && !zoom}
       onOpen={targetId => openPanel('browser', targetId)} />
@@ -418,6 +453,16 @@ export function App() {
         {!isMobileLayout && browserPreview}
       </div>
       <div id="chat-dock" ref={dockRef} {...stylex.props(styles.dock, hasFloatingDock && styles.floatingDock)}>
+        {activeHandoff && <section aria-label="Browser handoff" {...stylex.props(styles.handoffCard)}>
+          <div {...stylex.props(styles.handoffHeading)}><BrowserIcon size={17} /><strong>Your turn in {activeHandoff.host}</strong></div>
+          {activeHandoff.reason && <p {...stylex.props(styles.handoffCopy)}>{activeHandoff.reason}</p>}
+          {handoffError && <p role="alert" {...stylex.props(styles.handoffCopy)}>{handoffError}</p>}
+          <div {...stylex.props(styles.handoffActions)}>
+            <Button size="compact" variant="primary" aria-haspopup="dialog" disabled={handoffStatus === 'sending'} onClick={() => openPanel('browser', activeHandoff)}>Take over</Button>
+            <Button size="compact" disabled={handoffStatus === 'sending'} onClick={() => void endBrowserHandoff(true)}>Hand back</Button>
+            <Button size="compact" disabled={handoffStatus === 'sending'} onClick={() => void endBrowserHandoff(false)}>Cancel handoff</Button>
+          </div>
+        </section>}
         {isMobileLayout && browserPreview}
         {chat.isReady && !chat.isOpening && !chat.isShowingCachedHistory && !chat.authError && <SessionWorkspace chat={chat} notify={notify} onOpenSession={openSession} onOutputs={() => openPanel('files')} onStateChange={setWorkspaceState} compactToolbarTarget={keyboardSize === 'closed' ? null : composerActivitySlot} largeText={textSize >= 175} />}
         <Composer runOptions={runOptions} chat={chat} onBrowser={() => openPanel('browser')} draft={draft} draftKey={draftKey} setDraft={setDraft} revision={revision} notify={notify} textSize={textSize} uiFont={appearance.uiFont} keyboardSize={keyboardSize} activitySlotRef={setComposerActivitySlot}
@@ -432,9 +477,12 @@ export function App() {
           try { localStorage.setItem(HAPTICS_STORAGE_KEY, enabled ? 'on' : 'off'); }
           catch { /* Keep the preference for this page when storage is unavailable. */ }
         }} />
-      </Dialog> : panel === 'browser' ? <Sheet key={`browser:${chat.sessionId ?? "new"}:${browserTarget ?? "all"}`} title="Browser" isWide onClose={closePanel}>
+      </Dialog> : panel === 'browser' ? <Sheet key={`browser:${chat.sessionId ?? "new"}:${openedHandoff?.toolCallId ?? browserTarget ?? "all"}`} title="Browser" isWide onClose={closePanel}>
         <Suspense fallback={<PanelLoading>Loading browser…</PanelLoading>}>
-          <BrowserPanel initialTargetId={browserTarget} sessionId={chat.sessionId} request={chat.request} notify={notify} onClose={closePanel} onStart={prompt => {
+          <BrowserPanel initialTargetId={typeof browserTarget === 'string' ? browserTarget : rememberedHandoffTarget}
+            handoff={openedHandoff} isHandoffActive={openedHandoff?.toolCallId === activeHandoff?.toolCallId}
+            isHandingBack={handoffStatus === 'sending'} handoffError={handoffError} onHandoffTargetSelected={rememberHandoffTarget} onHandBack={() => void endBrowserHandoff(true)}
+            sessionId={chat.sessionId} request={chat.request} notify={notify} onClose={closePanel} onStart={prompt => {
             closePanel();
             setDraft(current => current.trim() ? `${current}\n\n${prompt}` : prompt);
           }} />
@@ -568,6 +616,10 @@ const styles = stylex.create({
   scrollBehindDock: { marginBottom: 'calc(0px - var(--chat-dock-height, 0px))' },
   dock: { display: 'flex', flexDirection: 'column', flexShrink: 0 },
   floatingDock: { position: 'relative', zIndex: 2, pointerEvents: 'none' },
+  handoffCard: { width: 'calc(100% - 32px)', maxWidth: 460, boxSizing: 'border-box', padding: '10px 12px', margin: '4px auto', borderWidth: 1, borderStyle: 'solid', borderColor: tokens.border, borderRadius: 16, backgroundColor: tokens.surface, color: tokens.text, pointerEvents: 'auto' },
+  handoffHeading: { display: 'flex', alignItems: 'center', gap: 8, fontSize: '.875rem', overflowWrap: 'anywhere' },
+  handoffCopy: { margin: '4px 0', fontSize: '.8125rem', lineHeight: 1.45, color: tokens.muted, overflowWrap: 'anywhere' },
+  handoffActions: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 },
   empty: { display: 'flex', height: '100%', flex: 1, alignItems: 'center', justifyContent: 'center', textAlign: 'center' },
   emptyTitle: { fontSize: '1.6875rem', lineHeight: 1.3, letterSpacing: '-.7px', fontWeight: 600, margin: 0, '@media (max-width: 375px)': { fontSize: '1.5rem' } },
   conversationLoading: { display: 'flex', height: '100%', alignItems: 'flex-end', padding: '20px max(20px, env(safe-area-inset-right)) 20px max(20px, env(safe-area-inset-left))', minWidth: 0 },

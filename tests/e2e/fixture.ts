@@ -292,6 +292,14 @@ export class MockAside {
       if (command === 'branch') return json(route, { result: { session: { id: SIDECHAT } } });
       if (command === 'edit-user-message') return json(route, { result: { ok: true } });
       if (command === 'resolve-suspension' || command === 'cancel-question') { this.workspace = { ...this.workspace, suspension: undefined, status: 'running' }; return json(route, { result: { ok: true } }); }
+      if (command === 'end-browser-handoff') {
+        const toolState = this.workspace.toolState as { handoff?: { toolCallId: string } } | undefined;
+        if (toolState?.handoff?.toolCallId !== Reflect.get(body as object, 'toolCallId')) {
+          return json(route, { detail: 'This browser handoff is no longer active.' }, 409);
+        }
+        this.workspace = { ...this.workspace, toolState: { ...toolState, handoff: undefined } };
+        return json(route, { result: { ok: true } });
+      }
     }
     return json(route, { error: 'Unsupported native session operation.' }, 400);
   }

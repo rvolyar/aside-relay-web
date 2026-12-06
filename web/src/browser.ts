@@ -2,6 +2,13 @@ import type { BrowserTab } from "./types"
 
 export const OPEN_IN_BROWSER_LABEL = "Open in your browser"
 
+export type BrowserHandoff = {
+  toolCallId: string
+  origin: string
+  host: string
+  reason?: string
+}
+
 const BROWSER_KEYS = ["Enter", "Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Space"] as const
 const MAX_SCROLL_DELTA = 4_000
 
@@ -35,6 +42,16 @@ export function getWebsiteUrl(value: string) {
     const url = new URL(value.trim())
     if (url.protocol === "https:" || url.protocol === "http:") return url.href
   } catch { }
+}
+
+export function getHandoffTab(tabs: BrowserTab[], origin: string) {
+  const matches = tabs.filter(tab => {
+    const url = getWebsiteUrl(tab.url)
+    return url !== undefined && new URL(url).origin === origin
+  })
+  if (matches.length === 1) return matches[0]
+  const active = matches.filter(tab => tab.active)
+  return active.length === 1 ? active[0] : undefined
 }
 
 export function isTabResponse(value: unknown): value is { tabs: BrowserTab[] } {

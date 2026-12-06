@@ -1,4 +1,73 @@
-import { BROWSER_TAB_TITLE, test, expect, SESSION_A } from './fixture';
+import { BROWSER_TAB_ID, BROWSER_TAB_TITLE, test, expect, SESSION_A } from './fixture';
+
+test('takeover opens the handoff tab and hands it back only on request', async ({ page, mockAside }) => {
+  const toolCallId = 'native-handoff-1';
+  const targetId = 'handoff-tab-2';
+  const redirectUrl = 'https://login.example.org/continue';
+  mockAside.workspace = { status: 'idle', toolState: { handoff: {
+    toolCallId, origin: 'https://example.org', reason: 'Review the sample page, then hand it back.',
+  } } };
+  mockAside.tabs.push({ ...mockAside.tabs[0], targetId, url: 'https://example.org/test', title: 'Sample handoff tab', active: false });
+  const controls: URL[] = [];
+  await page.route('**/api/native/browser/tabs/*/control?*', route => {
+    controls.push(new URL(route.request().url()));
+    mockAside.tabs[1].url = redirectUrl;
+    mockAside.tabs[1].title = 'Sample redirect';
+    return route.fulfill({ json: { ok: true, url: redirectUrl, title: 'Sample redirect' } });
+  });
+
+  await page.goto(`/c/${SESSION_A}`);
+  const handoff = page.getByRole('region', { name: 'Browser handoff' });
+  await expect(handoff.getByText('Your turn in example.org')).toBeVisible();
+  await expect(handoff.getByText('Review the sample page, then hand it back.')).toBeVisible();
+  const draft = page.getByRole('textbox', { name: 'Message' });
+  await draft.fill('Keep my draft');
+  const takeOver = handoff.getByRole('button', { name: 'Take over' });
+  await takeOver.click();
+  const browser = page.getByRole('dialog', { name: 'Browser', exact: true });
+  await expect(browser.getByRole('heading', { name: 'Sample handoff tab' })).toBeVisible();
+  await expect(browser.getByRole('heading', { name: BROWSER_TAB_TITLE })).toHaveCount(0);
+  await expect(browser.getByRole('link', { name: 'Open in your browser' })).toHaveCount(0);
+  await expect.poll(() => mockAside.calls.some(call => call.path.endsWith(`/tabs/${targetId}/shot`))).toBe(true);
+  await browser.getByRole('button', { name: 'Control browser page' }).click();
+  await expect(browser.getByRole('heading', { name: 'Sample redirect' })).toBeVisible();
+  expect(controls.map(url => [url.pathname, url.searchParams.get('session'), url.searchParams.get('all')])).toEqual([
+    [`/api/native/browser/tabs/${targetId}/control`, SESSION_A, null],
+  ]);
+  await browser.getByRole('button', { name: 'Close browser', exact: true }).click();
+  await expect(browser).toBeHidden();
+  await expect(page).toHaveURL(`/c/${SESSION_A}`);
+  await expect(draft).toHaveValue('Keep my draft');
+  const commands = () => mockAside.calls.filter(call => call.path.endsWith('/command')).map(call => call.body);
+  expect(commands()).toEqual([]);
+
+  await takeOver.click();
+  await expect(browser.getByRole('heading', { name: 'Sample redirect' })).toBeVisible();
+  await browser.getByRole('button', { name: 'Hand back', exact: true }).click();
+  await expect(browser.getByText('Handoff ended', { exact: true })).toBeVisible();
+  expect(commands()).toEqual([{ command: 'end-browser-handoff', toolCallId, handBack: true }]);
+  await browser.getByRole('button', { name: 'Close browser', exact: true }).click();
+  await expect(takeOver).toHaveCount(0);
+  await expect(page).toHaveURL(`/c/${SESSION_A}`);
+});
+
+test('an unavailable handoff never opens another tab and can be dismissed', async ({ page, mockAside }) => {
+  const toolCallId = 'native-handoff-missing';
+  mockAside.workspace = { status: 'idle', toolState: { handoff: { toolCallId, origin: 'https://example.org' } } };
+  expect(mockAside.tabs[0].targetId).toBe(BROWSER_TAB_ID);
+  await page.goto(`/c/${SESSION_A}`);
+  const handoff = page.getByRole('region', { name: 'Browser handoff' });
+  await handoff.getByRole('button', { name: 'Take over' }).click();
+  const browser = page.getByRole('dialog', { name: 'Browser', exact: true });
+  await expect(browser.getByText('Handoff tab unavailable', { exact: true })).toBeVisible();
+  await expect(browser.getByRole('button', { name: 'Control browser page' })).toHaveCount(0);
+  await browser.getByRole('button', { name: 'Close browser', exact: true }).click();
+  await handoff.getByRole('button', { name: 'Cancel handoff' }).click();
+  await expect(handoff).toHaveCount(0);
+  expect(mockAside.calls.filter(call => call.path.endsWith('/command')).map(call => call.body)).toEqual([
+    { command: 'end-browser-handoff', toolCallId, handBack: false },
+  ]);
+});
 
 test('subagent approval omits always-allow and resolves optimistically', async ({ page, mockAside }) => {
   mockAside.workspace = {

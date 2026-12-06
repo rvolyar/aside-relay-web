@@ -22,7 +22,7 @@ import { tokens } from "./tokens.stylex"
 import { focusDialogSurface, styles as ui } from "./ui"
 import { useAutoRefresh } from "./useAutoRefresh"
 import type { BrowserTab, UseChat } from "./types"
-import { getBrowserStreamUrl, getWebsiteUrl, isTabResponse, OPEN_IN_BROWSER_LABEL, parseBrowserLibrary, type BrowserControl, type BrowserLibraryItem } from "./browser"
+import { getBrowserStreamUrl, getHandoffTab, getWebsiteUrl, isTabResponse, OPEN_IN_BROWSER_LABEL, parseBrowserLibrary, type BrowserControl, type BrowserHandoff, type BrowserLibraryItem } from "./browser"
 import { ImagePreview } from "./ImagePreview"
 import { useBrowserInput } from "./useBrowserInput"
 import { Button } from "./Button"
@@ -43,14 +43,24 @@ type BrowserPanelProps = {
   onClose: () => void
   sessionId?: string
   initialTargetId?: string
+  handoff?: BrowserHandoff
+  isHandoffActive?: boolean
+  isHandingBack?: boolean
+  handoffError?: string
+  onHandoffTargetSelected?: (targetId: string) => void
+  onHandBack?: () => void
 }
 
 type PreviewStatus = "idle" | "loading" | "ready" | "asleep" | "missing" | "error"
 
-export function BrowserPanel({ request, notify, onStart, onClose, sessionId, initialTargetId }: BrowserPanelProps) {
+export function BrowserPanel({ request, notify, onStart, onClose, sessionId, initialTargetId, handoff,
+  isHandoffActive = false, isHandingBack, handoffError, onHandoffTargetSelected, onHandBack }: BrowserPanelProps) {
   const [isShowingAllTabs, setShowingAllTabs] = useState(false)
   const sessionQuery = sessionId ? `&session=${encodeURIComponent(sessionId)}${isShowingAllTabs ? '&all=true' : ''}` : ""
   const initialTargetRef = useRef(initialTargetId)
+  const handoffTargetRef = useRef(handoff && initialTargetId)
+  const handoffOrigin = handoff?.origin
+  const isBrowserAvailable = !handoff || isHandoffActive
   const [tabs, setTabs] = useState<BrowserTab[]>([])
   const [selectedTab, setSelectedTab] = useState<BrowserTab>()
   const [query, setQuery] = useState("")
@@ -90,7 +100,7 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
   const isClosingTab = busyAction === "close"
   const isSelectedTabAsleep = selectedTab?.loaded === false
   const isSelectedTabMissing = !!selectedTabId && !tabs.some((tab) => tab.targetId === selectedTabId)
-  const canControl = !!selectedTabId && !isSelectedTabAsleep && !isSelectedTabMissing
+  const canControl = isBrowserAvailable && !isHandingBack && !!selectedTabId && !isSelectedTabAsleep && !isSelectedTabMissing
 
   useLayoutEffect(() => {
     const dialog = panelRef.current?.closest("dialog")
@@ -124,18 +134,28 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
       if (!isTabResponse(value)) throw new Error("Invalid tab list.")
       const sortedTabs = value.tabs.filter(tab => !closingTabsRef.current.has(tab.targetId))
       setTabs(sortedTabs)
-      const initialTarget = initialTargetRef.current
-      setSelectedTab((current) => sortedTabs.find((tab) => tab.targetId === (current?.targetId ?? initialTarget)))
-      if (sortedTabs.some((tab) => tab.targetId === initialTarget)) initialTargetRef.current = undefined
+      if (handoffOrigin) {
+        const pinned = handoffTargetRef.current
+        const tab = pinned ? sortedTabs.find(item => item.targetId === pinned) : getHandoffTab(sortedTabs, handoffOrigin)
+        if (tab && !pinned) {
+          handoffTargetRef.current = tab.targetId
+          onHandoffTargetSelected?.(tab.targetId)
+        }
+        setSelectedTab(tab)
+      } else {
+        const initialTarget = initialTargetRef.current
+        setSelectedTab((current) => sortedTabs.find((tab) => tab.targetId === (current?.targetId ?? initialTarget)))
+        if (sortedTabs.some((tab) => tab.targetId === initialTarget)) initialTargetRef.current = undefined
+      }
       setListError(undefined)
     } catch (error) {
       if (!signal?.aborted && generation === listGenerationRef.current) setListError(getErrorMessage(error))
     } finally {
       if (generation === listGenerationRef.current) setIsLoadingTabs(false)
     }
-  }, [request, sessionQuery])
+  }, [handoffOrigin, onHandoffTargetSelected, request, sessionQuery])
 
-  useAutoRefresh(loadTabs, TAB_REFRESH_INTERVAL_MS)
+  useAutoRefresh(loadTabs, TAB_REFRESH_INTERVAL_MS, isBrowserAvailable)
 
   useEffect(() => {
     return () => {
@@ -189,7 +209,7 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
     return () => { captureGenerationRef.current += 1 }
   }, [selectedTabId])
 
-  useAutoRefresh(capturePreview, PREVIEW_REFRESH_INTERVAL_MS, !!selectedTabId && !isSelectedTabAsleep && !isSelectedTabMissing && !isClosingTab)
+  useAutoRefresh(capturePreview, PREVIEW_REFRESH_INTERVAL_MS, canControl && !isClosingTab)
 
   useEffect(() => {
     return () => {
@@ -377,7 +397,7 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
   return (
     <section ref={panelRef} {...stylex.props(styles.panel)} aria-label="Browser tabs">
       <header {...stylex.props(styles.header)}>
-        {selectedTab ? <HapticPress rounded disabled={!!busyAction}><button
+        {selectedTab && !handoff ? <HapticPress rounded disabled={!!busyAction}><button
           ref={backButtonRef}
           {...stylex.props(styles.iconButton)}
           type="button"
@@ -387,8 +407,8 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
         >
           <ArrowLeft size={ICON_SIZE} strokeWidth={ICON_STROKE} />
         </button></HapticPress> : <span aria-hidden="true" />}
-        {selectedTab ? <div {...stylex.props(styles.selectedHeading)}>
-          <span {...stylex.props(styles.browserCaption)}>Remote browser</span>
+        {selectedTab && isBrowserAvailable ? <div {...stylex.props(styles.selectedHeading)}>
+          <span {...stylex.props(styles.browserCaption)}>{handoff ? "Browser handoff" : "Remote browser"}</span>
           <h2 {...stylex.props(styles.tabTitle)} title={selectedTab.title}>{selectedTab.title || "Untitled tab"}</h2>
         </div> : <h2 {...stylex.props(styles.heading)}>Browser</h2>}
         <HapticPress rounded><button {...stylex.props(styles.iconButton)} type="button" aria-label="Close browser" onClick={onClose}>
@@ -396,7 +416,9 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
         </button></HapticPress>
       </header>
 
-      {selectedTab ? (
+      {handoff && !isBrowserAvailable ? (
+        <EmptyState title="Handoff ended" detail="Close Browser to return to the chat." />
+      ) : selectedTab ? (
         <div {...stylex.props(styles.detail)}>
           <form {...stylex.props(styles.addressBar)} onSubmit={event => {
             event.preventDefault()
@@ -424,7 +446,7 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
             <button type="button" {...stylex.props(styles.smallIconButton)} aria-label="Back" disabled={!canControl || !!busyAction} onClick={() => void sendControl({ action: "back" })}><ArrowLeft size={18} strokeWidth={ICON_STROKE} aria-hidden="true" /></button>
             <button type="button" {...stylex.props(styles.smallIconButton)} aria-label="Forward" disabled={!canControl || !!busyAction} onClick={() => void sendControl({ action: "forward" })}><ArrowRight size={18} strokeWidth={ICON_STROKE} aria-hidden="true" /></button>
             <div {...stylex.props(styles.viewActions)}>
-              {websiteUrl && <Button size="compact" nativeButton={false} render={<a href={websiteUrl} target="_blank" rel="noopener noreferrer external" />} aria-label={OPEN_IN_BROWSER_LABEL} {...stylex.props(styles.externalLink)}>
+              {!handoff && websiteUrl && <Button size="compact" nativeButton={false} render={<a href={websiteUrl} target="_blank" rel="noopener noreferrer external" />} aria-label={OPEN_IN_BROWSER_LABEL} {...stylex.props(styles.externalLink)}>
                 <ExternalLink size={16} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>Open locally</span>
               </Button>}
               <HapticPress disabled={!previewSource || !canControl}><Button size="compact" aria-label="Expand browser view" disabled={!previewSource || !canControl} {...stylex.props(styles.expandView)} onClick={() => setPreviewExpanded(true)}><Maximize2 size={16} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>Expand</span></Button></HapticPress>
@@ -433,6 +455,10 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
 
           {!isPreviewExpanded && browserTypeBar}
 
+          {handoff ? <section aria-label="Browser handoff actions" {...stylex.props(styles.askAside)}>
+            <Button variant="primary" disabled={!!busyAction || isHandingBack} onClick={() => { void controlTailRef.current.then(() => onHandBack?.()) }}>Hand back</Button>
+            {handoffError && <p role="alert">{handoffError}</p>}
+          </section> : <>
           <section aria-label="Ask Aside about this tab" {...stylex.props(styles.askAside)}>
             <h3 {...stylex.props(styles.askTitle)}>Ask Aside about this tab</h3>
             <div {...stylex.props(styles.askInputRow)}>
@@ -472,8 +498,12 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
             <div {...stylex.props(styles.confirmRow)}>
               <Button ref={closeButtonRef} disabled={!!busyAction} aria-haspopup="dialog" onClick={() => setIsConfirmingClose(true)}><Trash2 size={18} strokeWidth={ICON_STROKE} />Close tab</Button>
             </div>
-          </details>
+          </details></>}
         </div>
+      ) : handoff ? (
+        listError ? <EmptyState title="Could not open the handoff tab" detail={listError} />
+          : <EmptyState title={isLoadingTabs ? "Looking for the handoff tab…" : "Handoff tab unavailable"}
+              detail={isLoadingTabs ? handoff.host : "The original tab could not be identified in this chat. Return to the chat or open the task in Aside on your Mac."} />
       ) : (
         <div {...stylex.props(styles.listView)}>
           <div {...stylex.props(styles.modeTabs)}>
@@ -534,7 +564,7 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
         </div>
       )}
       <AnimatePresence>{isConfirmingClose && selectedTab && <Dialog title="Close this tab?" initialFocus={cancelCloseRef} onClose={() => setIsConfirmingClose(false)}><DialogDescription>{selectedTab.title || "Untitled tab"}</DialogDescription><DialogActions><Button ref={cancelCloseRef} onClick={() => setIsConfirmingClose(false)}>Cancel</Button><Button variant="danger" disabled={!!busyAction} onClick={() => { void runTabAction("close") }}>Close tab</Button></DialogActions></Dialog>}</AnimatePresence>
-      <AnimatePresence>{isPreviewExpanded && previewSource && selectedTab && !isSelectedTabAsleep && !isSelectedTabMissing && <ImagePreview kind="browser" key={selectedTab.targetId} src={previewSource} title={selectedTab.title || "Browser"} url={websiteUrl} onControl={sendControl} browserInput={browserTypeBar} onClose={() => setPreviewExpanded(false)} />}</AnimatePresence>
+      <AnimatePresence>{isPreviewExpanded && previewSource && selectedTab && canControl && <ImagePreview kind="browser" key={selectedTab.targetId} src={previewSource} title={selectedTab.title || "Browser"} url={handoff ? undefined : websiteUrl} onControl={sendControl} browserInput={browserTypeBar} onClose={() => setPreviewExpanded(false)} />}</AnimatePresence>
     </section>
   )
 

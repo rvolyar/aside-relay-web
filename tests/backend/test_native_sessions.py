@@ -410,6 +410,31 @@ class NativeSessionContractTests(support.IsolatedBackendTest):
         self.assertEqual(rejected.status_code, 409)
         self.assertEqual(len(calls), 1)
 
+    async def test_browser_handoff_resolves_the_live_request_only(self):
+        tool_call_id = "browser-handoff-1"
+        session = {**self.session, "toolState": {"handoff": {"toolCallId": tool_call_id, "origin": "https://example.com"}}}
+        for hand_back in (True, False):
+            with self.subTest(hand_back=hand_back):
+                calls = self.stub({"sessions.get": session, "sessions.endHandoff": {"status": "idle"}})
+                async with support.api_client() as client:
+                    response = await client.post(f"/api/native/sessions/{SESSION_ID}/command", json={
+                        "command": "end-browser-handoff", "toolCallId": tool_call_id, "handBack": hand_back,
+                    })
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), {"result": {"ok": True}})
+                self.assertEqual(calls[-1], ("sessions.endHandoff", {
+                    "accountId": ACCOUNT_ID, "sessionId": SESSION_ID, "toolCallId": tool_call_id, "handBack": hand_back,
+                }, True))
+        for supplied_id, decision, status in (("stale", True, 409), (tool_call_id, 1, 400)):
+            with self.subTest(status=status):
+                calls = self.stub({"sessions.get": session})
+                async with support.api_client() as client:
+                    response = await client.post(f"/api/native/sessions/{SESSION_ID}/command", json={
+                        "command": "end-browser-handoff", "toolCallId": supplied_id, "handBack": decision,
+                    })
+                self.assertEqual(response.status_code, status)
+                self.assertFalse(any(mutation for _, _, mutation in calls))
+
     async def test_command_validation_rejects_unsupported_and_malformed_payloads(self):
         cases = [
             ({"command": "unknown"}, 400),

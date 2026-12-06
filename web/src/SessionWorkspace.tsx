@@ -12,6 +12,7 @@ import { isRecord } from './responses';
 import { SubagentIcon, subagentColors, type SubagentColor } from './SubagentIcon';
 import { tokens } from './tokens.stylex';
 import { AsideIcon, ICON_STROKE } from './ui';
+import { getWebsiteUrl, type BrowserHandoff } from './browser';
 
 const ACTIVE_POLL_INTERVAL_MS = 1_500;
 const IDLE_POLL_INTERVAL_MS = 5_000;
@@ -57,6 +58,7 @@ export type SessionWorkspaceState = {
   status: string;
   summary?: string;
   suspension?: WorkspaceSuspension;
+  browserHandoff?: BrowserHandoff;
   agents: WorkspaceAgent[];
   todos: WorkspaceTodo[];
   outputs: WorkspaceOutput[];
@@ -142,7 +144,7 @@ export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onSta
         }
         setState(next);
         publishState(next);
-        timer = setTimeout(refresh, next.status === 'running' || next.status === 'suspended' ? ACTIVE_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS);
+        timer = setTimeout(refresh, next.status === 'running' || next.status === 'suspended' || next.browserHandoff ? ACTIVE_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS);
       } catch (error) {
         if (!isActive || error instanceof DOMException && error.name === 'AbortError') return;
         timer = setTimeout(refresh, IDLE_POLL_INTERVAL_MS);
@@ -324,7 +326,8 @@ function Status({ status }: { status: WorkspaceAgent['status'] }) {
 function parseWorkspaceState(value: unknown, sessionId: string): SessionWorkspaceState {
   if (!isRecord(value)) throw new Error('Invalid workspace response');
   const session = isRecord(value.session) ? value.session : value;
-  const computerUse = isRecord(session.toolState) && isRecord(session.toolState.computerUse) ? session.toolState.computerUse : undefined;
+  const toolState = isRecord(session.toolState) ? session.toolState : undefined;
+  const computerUse = isRecord(toolState?.computerUse) ? toolState.computerUse : undefined;
   const nativeToolCallId = isRecord(computerUse?.nonReplayable) ? getText(computerUse.nonReplayable.toolCallId) : undefined;
   const suspension = parseSuspension(isRecord(value.suspension) ? value.suspension : isRecord(session.suspension) ? session.suspension : undefined, nativeToolCallId);
   const children = Array.isArray(value.children) ? value.children : [];
@@ -334,10 +337,21 @@ function parseWorkspaceState(value: unknown, sessionId: string): SessionWorkspac
     status: typeof session.status === 'string' ? session.status : 'idle',
     summary: typeof value.summary === 'string' && value.summary.trim() ? value.summary : undefined,
     suspension,
+    browserHandoff: parseBrowserHandoff(toolState?.handoff),
     agents: mergeAgents(children, subagents),
     todos: Array.isArray(value.todos) ? value.todos.flatMap(parseTodo) : [],
     outputs: Array.isArray(value.outputs) ? value.outputs.flatMap(parseOutput) : [],
   };
+}
+
+function parseBrowserHandoff(value: unknown): BrowserHandoff | undefined {
+  if (!isRecord(value) || typeof value.toolCallId !== 'string' || !value.toolCallId.trim()
+      || value.toolCallId.length > 256 || typeof value.origin !== 'string') return;
+  const url = getWebsiteUrl(value.origin);
+  if (!url) return;
+  const { origin, host, username, password } = new URL(url);
+  if (username || password) return;
+  return { toolCallId: value.toolCallId, origin, host, reason: getText(value.reason)?.slice(0, 300) };
 }
 
 function parseSuspension(value: Record<string, unknown> | undefined, nativeToolCallId?: string): WorkspaceSuspension | undefined {
