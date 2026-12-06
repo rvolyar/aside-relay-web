@@ -147,7 +147,7 @@ export function Workspace({ chat, notify, onClose, onOpenSession, onNewProjectCh
     try {
       await chat.request(`/api/native/workspace${path}`, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
       if (path === '/preferences') {
-        setSectionData(current => ({ ...current, preferences: { ...object(current.preferences), ...body } }));
+        setSectionData(current => ({ ...current, preferences: { ...object(current.preferences ?? data?.sections.preferences), ...body } }));
       }
       notify(success, 'success');
       setForm(undefined);
@@ -180,7 +180,7 @@ export function Workspace({ chat, notify, onClose, onOpenSession, onNewProjectCh
     } finally {
       setMutating(false);
     }
-  }, [chat.request, notify, refresh]);
+  }, [chat.request, data, notify, refresh]);
 
   const availableSections = useMemo(() => SECTION_META.filter(item => data?.capabilities[item.id]), [data?.capabilities]);
   const selected = section && data?.capabilities[section] ? section : undefined;
@@ -244,7 +244,7 @@ function Projects({
 }) {
   const items = itemArray(value);
   return (
-    <SectionList actionLabel="New project" onAction={() => openForm(projectForm())} empty="No projects">
+    <SectionList actionLabel="New project" onAction={() => openForm(projectForm())} empty={items.length ? undefined : 'No projects'}>
       <div {...stylex.props(styles.list)}>{items.map(renderProject)}</div>
     </SectionList>
   );
@@ -369,7 +369,7 @@ function Routines({ value, isMutating, mutate, read, openForm }: SectionProps) {
   const items = itemArray(value);
   const [histories, setHistories] = useState<Record<string, JsonObject[]>>({});
   return (
-    <SectionList actionLabel="New routine" onAction={() => openForm(routineForm())} empty="No routines">
+    <SectionList actionLabel="New routine" onAction={() => openForm(routineForm())} empty={items.length ? undefined : 'No routines'}>
       <div {...stylex.props(styles.list)}>{items.map(renderRoutine)}</div>
     </SectionList>
   );
@@ -601,7 +601,7 @@ function Memories({ value, isMutating, mutate, read, openForm }: SectionProps) {
         })
     });
   return (
-    <SectionList actionLabel="Retention" onAction={editPreferences} empty="No saved memories">
+    <SectionList actionLabel="Retention" onAction={editPreferences} empty={items.length ? undefined : 'No saved memories'}>
       <div {...stylex.props(styles.list)}>
         {items.map((item) => {
           const path = text(item.path);
@@ -697,7 +697,7 @@ function ContextAwareness({ value, isMutating, mutate, openForm }: SectionProps)
           </Button>
         </CardActions>
       </ResourceCard>
-      <SectionList title="Capture history" empty="No capture history">
+      <SectionList title="Capture history" empty={history.length ? undefined : 'No capture history'}>
         <div {...stylex.props(styles.list)}>
           {history.map((item) => (
             <ResourceCard
@@ -813,7 +813,7 @@ function Skills({
           Import
         </Button>
       }
-      empty="No skills"
+      empty={items.length ? undefined : 'No skills'}
     >
       <div {...stylex.props(styles.list)}>
         {items.map((item) => {
@@ -992,7 +992,7 @@ function Connections({
   };
   return (
     <div {...stylex.props(styles.stack)}>
-      <SectionList actionLabel="New connection" onAction={() => openForm(connectionForm())} empty="No connections">
+      <SectionList actionLabel="New connection" onAction={() => openForm(connectionForm())} empty={items.length ? undefined : 'No connections'}>
         <div {...stylex.props(styles.list)}>
           {items.map((item) => {
             const name = text(item.name) || itemId(item);
@@ -1057,7 +1057,7 @@ function Connections({
       </SectionList>
       {renderToolPermissions()}
       {Object.keys(inventories).length ? (
-        <SectionList title="Available tools" empty="No tools">
+        <SectionList title="Available tools">
           <div {...stylex.props(styles.list)}>
             {Object.entries(inventories).map(([name, inventory]) => {
               const tools = itemArray(object(inventory).tools);
@@ -1138,7 +1138,7 @@ function Connections({
   function renderToolPermissions() {
     if (!toolPolicies.tools.length) return;
     return (
-      <SectionList title="Tool permissions" empty="No tools">
+      <SectionList title="Tool permissions">
         <div {...stylex.props(styles.list)}>
           {toolPolicies.tools.map((tool) => {
             const name = text(tool.name) || text(tool.id) || itemId(tool);
@@ -1184,7 +1184,7 @@ function Providers({ value, isMutating, mutate, openForm }: SectionProps) {
     )
   ];
   return (
-    <SectionList actionLabel="Custom provider" onAction={openCustomProvider} empty="No providers">
+    <SectionList actionLabel="Custom provider" onAction={openCustomProvider} empty={providerIds.length ? undefined : 'No providers'}>
       <div {...stylex.props(styles.list)}>
         {providerIds.map((id) => (
           <ProviderCard
@@ -1318,7 +1318,7 @@ function Account({ value, isMutating, mutate, openForm }: SectionProps) {
           </Button>
         </CardActions>
       </ResourceCard>
-      <SectionList title="Active devices" empty="No devices">
+      <SectionList title="Active devices" empty={devices.length ? undefined : 'No devices'}>
         <div {...stylex.props(styles.list)}>{devices.map(renderDevice)}</div>
       </SectionList>
     </div>
@@ -1368,13 +1368,13 @@ function Account({ value, isMutating, mutate, openForm }: SectionProps) {
 
 const RECENT_CHAT_LIMIT_OPTIONS = ['3', '5', '10'];
 
-function Preferences({ value, isMutating, mutate }: Omit<SectionProps, 'openForm'>) {
+function readPreferenceFields(value: unknown) {
   const state = object(value);
   const tabs = object(state.agentTabs);
   const taskNotifications = object(state.agentTaskNotifications);
   const sound = object(state.completionSound);
   const recentLimit = text(state.sidebarRecentChatLimit);
-  const [saved, setSaved] = useState(() => ({
+  return {
     defaultPermissionMode: text(state.defaultPermissionMode) || 'default',
     followUpBehavior: text(state.followUpBehavior) || 'queue',
     tabCleanupMinutes: text(tabs.closeAfterIdleMinutes) || 'never',
@@ -1385,8 +1385,27 @@ function Preferences({ value, isMutating, mutate }: Omit<SectionProps, 'openForm
     completionSound: bool(sound.enabled),
     sidepanelSessionOnTabChange: text(state.sidepanelSessionOnTabChange) || 'new-session',
     timezone: text(state.timezone)
-  }));
-  const [draft, setDraft] = useState(saved);
+  };
+}
+
+type PreferenceFields = ReturnType<typeof readPreferenceFields>;
+
+function Preferences({ value, isMutating, mutate }: Omit<SectionProps, 'openForm'>) {
+  const incoming = useMemo(() => readPreferenceFields(value), [value]);
+  const [{ saved, draft }, setForm] = useState(() => ({ saved: incoming, draft: incoming }));
+  useEffect(() => {
+    setForm(current => {
+      if (current.saved === incoming) return current;
+      const editedFields = Object.fromEntries(
+        (Object.keys(current.draft) as (keyof PreferenceFields)[])
+          .filter(key => current.draft[key] !== current.saved[key])
+          .map(key => [key, current.draft[key]])
+      );
+      return { saved: incoming, draft: { ...incoming, ...editedFields } };
+    });
+  }, [incoming]);
+  const setDraft = (update: (current: PreferenceFields) => PreferenceFields) =>
+    setForm(current => ({ ...current, draft: update(current.draft) }));
   const previousPayload = preferencePayload(saved);
   const changes = Object.fromEntries(Object.entries(preferencePayload(draft)).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(previousPayload[key])));
   const hasChanges = Object.keys(changes).length > 0;
@@ -1488,7 +1507,7 @@ function Preferences({ value, isMutating, mutate }: Omit<SectionProps, 'openForm
 
   async function savePreferences() {
     if (!hasChanges || isMutating) return;
-    if (await mutate({ path: '/preferences', method: 'PATCH', body: changes, success: 'Native preferences updated.' })) setSaved(draft);
+    await mutate({ path: '/preferences', method: 'PATCH', body: changes, success: 'Native preferences updated.' });
   }
 
   function preferencePayload(fields: typeof draft): JsonObject {
@@ -1517,9 +1536,8 @@ type SectionProps = {
   openForm: (dialog: FormDialog) => void;
 };
 
-function SectionList({ title, actionLabel, onAction, secondaryAction, empty, children }: { title?: string; actionLabel?: string; onAction?: () => void; secondaryAction?: React.ReactNode; empty: string; children?: React.ReactNode }) {
-  const hasChildren = Array.isArray(children) ? children.length > 0 : Boolean(children);
-  return <section>{(title || actionLabel || secondaryAction) && <div {...stylex.props(styles.listHeader, !title && styles.listActions)}>{title && <h3 {...stylex.props(styles.listTitle)}>{title}</h3>}<div {...stylex.props(styles.inlineActions)}>{secondaryAction}{actionLabel && onAction ? <Button size="compact" variant="primary" onClick={onAction}><Plus size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />{actionLabel}</Button> : undefined}</div></div>}{hasChildren ? children : <p {...stylex.props(styles.empty)}>{empty}</p>}</section>;
+function SectionList({ title, actionLabel, onAction, secondaryAction, empty, children }: { title?: string; actionLabel?: string; onAction?: () => void; secondaryAction?: React.ReactNode; empty?: string; children?: React.ReactNode }) {
+  return <section>{(title || actionLabel || secondaryAction) && <div {...stylex.props(styles.listHeader, !title && styles.listActions)}>{title && <h3 {...stylex.props(styles.listTitle)}>{title}</h3>}<div {...stylex.props(styles.inlineActions)}>{secondaryAction}{actionLabel && onAction ? <Button size="compact" variant="primary" onClick={onAction}><Plus size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />{actionLabel}</Button> : undefined}</div></div>}{empty && <p {...stylex.props(styles.empty)}>{empty}</p>}{children}</section>;
 }
 
 function ResourceCard({ title, detail, badge, children }: { title: string; detail?: string; badge?: string; children?: React.ReactNode }) {

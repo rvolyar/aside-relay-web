@@ -676,33 +676,33 @@ export const useChat = (): UseChat => {
   }, [])
 
   const openSession = useCallback(
-    async (selectedSessionId: string, shouldNavigate = true, options?: { keepCurrentOnFailure: boolean }) => {
+    async (selectedSessionId: string, shouldNavigate = true, options?: { keepCurrentOnFailure: boolean; signal?: AbortSignal }) => {
+      let snapshot: HistorySnapshot | undefined
+      if (options?.keepCurrentOnFailure) {
+        // The current conversation stays selected and subscribed while we check its child.
+        const generation = openGenerationRef.current
+        const accessRevision = historyAccessRevisionRef.current
+        try {
+          const result = await requestHistory(selectedSessionId, MESSAGE_TAIL, options.signal)
+          if (result.sessionId === selectedSessionId && (result.running || result.messages.length)) {
+            snapshot = result
+          }
+        } catch {
+          // Keep the current conversation open on failed history requests.
+        }
+        if (options.signal?.aborted || generation !== openGenerationRef.current ||
+            accessRevision !== historyAccessRevisionRef.current || isUnmountedRef.current) return false
+        if (!snapshot) {
+          pushToast("Couldn't open this agent’s conversation. Try again.")
+          return false
+        }
+      }
       openingHistoryRequestRef.current?.abort()
       const preload = historyPreloadRef.current?.sessionId === selectedSessionId ? historyPreloadRef.current : undefined
       if (preload) historyPreloadRef.current = undefined
       else abortHistoryPreload()
       const controller = preload?.controller ?? new AbortController()
       openingHistoryRequestRef.current = controller
-      let snapshot: HistorySnapshot | undefined
-      if (options?.keepCurrentOnFailure) {
-        // Confirm the child can open before leaving the parent transcript.
-        try {
-          const warmed = await preload?.promise
-          const result = warmed?.sessionId === selectedSessionId && (warmed.running || warmed.messages.length)
-            ? warmed
-            : await requestHistory(selectedSessionId, MESSAGE_TAIL, controller.signal)
-          if (!controller.signal.aborted && result.sessionId === selectedSessionId && (result.running || result.messages.length)) {
-            snapshot = result
-          }
-        } catch {
-          // Keep the current conversation open on failed history requests.
-        }
-        if (!snapshot) {
-          if (openingHistoryRequestRef.current === controller) openingHistoryRequestRef.current = undefined
-          if (!controller.signal.aborted) pushToast("Couldn't open this agent’s conversation. Try again.")
-          return false
-        }
-      }
       rememberCurrentHistory()
       const privateSession = sessionsRef.current.some(item => item.id === selectedSessionId && item.incognito)
       const preview = privateSession ? undefined : cachedHistory(historiesRef.current, selectedSessionId)

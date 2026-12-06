@@ -197,8 +197,8 @@ export function App() {
   function newIncognitoChat() { newChat(); setRunOptions({ mode: 'incognito' }); }
   function resetConversationView() { setRunOptions(undefined); setRevision(value => value + 1); setDrawer(false); setMenuSession(undefined); setAddingContext(false); changeAtBottom(true); }
   function openSession(id: string) { if (id !== chat.sessionId || chat.isShowingCachedHistory && !chat.isOpening) void chat.openSession(id); resetConversationView(); }
-  async function openAgentSession(id: string) {
-    if (await chat.openSession(id, true, { keepCurrentOnFailure: true })) resetConversationView();
+  async function openAgentSession(id: string, signal: AbortSignal) {
+    if (await chat.openSession(id, true, { keepCurrentOnFailure: true, signal })) resetConversationView();
   }
   function openContextPicker() {
     setDrawer(false);

@@ -70,7 +70,7 @@ type WorkspacePanel = 'activity' | 'agents' | 'todos' | 'summary' | { suspension
 export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onStateChange, compactToolbarTarget, largeText }: {
   chat: UseChat;
   notify: (message: string, kind?: 'error' | 'success') => void;
-  onOpenSession: (sessionId: string) => Promise<void>;
+  onOpenSession: (sessionId: string, signal: AbortSignal) => Promise<void>;
   onOutputs?: () => void;
   onStateChange?: (state: SessionWorkspaceState | undefined) => void;
   compactToolbarTarget: HTMLElement | null;
@@ -84,6 +84,7 @@ export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onSta
   const [customAnswer, setCustomAnswer] = useState('');
   const [isAlwaysAllowed, setAlwaysAllowed] = useState(false);
   const activityButton = useRef<HTMLButtonElement>(null);
+  const openingAgentRef = useRef<AbortController | undefined>(undefined);
   const suspensionRevisionRef = useRef(0);
   const resolvingRevisionRef = useRef<number | undefined>(undefined);
   const sessionId = chat.sessionId;
@@ -97,6 +98,7 @@ export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onSta
     resolvingRevisionRef.current = undefined;
     setResolving(false);
     return () => {
+      openingAgentRef.current?.abort();
       sessionIdRef.current = undefined;
       suspensionRevisionRef.current += 1;
       resolvingRevisionRef.current = undefined;
@@ -169,6 +171,19 @@ export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onSta
   const hasToolbar = !!state && (state.agents.length > 0 || state.todos.length > 0 || state.outputs.length > 0 || !!state.summary);
   if (!sessionId || state?.sessionId !== sessionId || (!state.suspension && !hasToolbar)) return undefined;
 
+  async function openAgent(id: string) {
+    openingAgentRef.current?.abort();
+    const controller = new AbortController();
+    openingAgentRef.current = controller;
+    try { await onOpenSession(id, controller.signal); }
+    finally { if (openingAgentRef.current === controller) openingAgentRef.current = undefined; }
+  }
+
+  function closePanel() {
+    openingAgentRef.current?.abort();
+    setPanel(undefined);
+  }
+
   async function resolve(response: Record<string, unknown>) {
     await runSuspensionCommand({ command: 'resolve-suspension', response }, 'Response sent.');
   }
@@ -179,15 +194,12 @@ export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onSta
 
   async function runSuspensionCommand(body: Record<string, unknown>, successMessage: string) {
     if (!state?.suspension || state.suspension.requiresHost || resolvingRevisionRef.current !== undefined || !sessionId) return;
-    const suspension = state.suspension;
-    const optimisticState = { ...state, suspension: undefined };
+    const resolvedState = { ...state, suspension: undefined };
     const commandSessionId = sessionId;
     const commandRevision = suspensionRevisionRef.current + 1;
     suspensionRevisionRef.current = commandRevision;
     resolvingRevisionRef.current = commandRevision;
     setResolving(true);
-    setState(optimisticState);
-    publishState(optimisticState);
     try {
       await chat.request(`/api/native/sessions/${encodeURIComponent(commandSessionId)}/command`, {
         method: 'POST',
@@ -195,11 +207,11 @@ export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onSta
         body: JSON.stringify(body),
       });
       if (!isCurrentCommand()) return;
+      setState(resolvedState);
+      publishState(resolvedState);
       notify(successMessage, 'success');
     } catch {
       if (!isCurrentCommand()) return;
-      setState(current => current ? { ...current, suspension } : current);
-      publishState({ ...optimisticState, suspension });
       notify('Could not send the response. Try again.', 'error');
     } finally {
       if (isCurrentCommand()) {
@@ -240,14 +252,14 @@ export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onSta
         {agentCounts.active > 0 && <LoaderCircle size={12} {...stylex.props(styles.spinner)} aria-hidden="true" />}
       </button>
     </HapticPress>, compactToolbarTarget)}
-    <AnimatePresence>{openedPanel && <Dialog key={openedPanel} title={openedPanel === 'activity' ? 'Activity' : openedPanel === 'agents' ? 'Agents' : openedPanel === 'todos' ? 'Tasks' : openedSuspension?.title ?? 'Session details'} onClose={() => setPanel(undefined)}>
+    <AnimatePresence>{openedPanel && <Dialog key={openedPanel} title={openedPanel === 'activity' ? 'Activity' : openedPanel === 'agents' ? 'Agents' : openedPanel === 'todos' ? 'Tasks' : openedSuspension?.title ?? 'Session details'} onClose={closePanel}>
       {openedPanel === 'activity' && <div {...stylex.props(styles.activityDetails)}>
-        {state.agents.length > 0 && <section aria-label="Agents"><h3 {...stylex.props(styles.sectionTitle)}>Agents</h3><AgentPanel agents={state.agents} onOpenSession={onOpenSession} /></section>}
+        {state.agents.length > 0 && <section aria-label="Agents"><h3 {...stylex.props(styles.sectionTitle)}>Agents</h3><AgentPanel agents={state.agents} onOpenSession={openAgent} /></section>}
         {state.todos.length > 0 && <section aria-label="Tasks"><h3 {...stylex.props(styles.sectionTitle)}>Tasks</h3><TodoPanel todos={state.todos} /></section>}
         {state.summary && <section aria-label="Details"><h3 {...stylex.props(styles.sectionTitle)}>Details</h3><DialogDescription>{state.summary}</DialogDescription></section>}
-        {state.outputs.length > 0 && onOutputs && <Button size="compact" onClick={() => { setPanel(undefined); onOutputs(); }}><Files size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />View outputs ({state.outputs.length})</Button>}
+        {state.outputs.length > 0 && onOutputs && <Button size="compact" onClick={() => { closePanel(); onOutputs(); }}><Files size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />View outputs ({state.outputs.length})</Button>}
       </div>}
-      {openedPanel === 'agents' && <AgentPanel agents={state.agents} onOpenSession={onOpenSession} />}
+      {openedPanel === 'agents' && <AgentPanel agents={state.agents} onOpenSession={openAgent} />}
       {openedPanel === 'todos' && <TodoPanel todos={state.todos} />}
       {openedSuspension && <SuspensionPanel suspension={openedSuspension} answers={answers} customAnswers={customAnswers} customAnswer={customAnswer} isAlwaysAllowed={isAlwaysAllowed} isResolving={isResolving} onAnswer={(id, values) => setAnswers(current => ({ ...current, [id]: values }))} onQuestionCustomAnswer={(id, value) => setCustomAnswers(current => ({ ...current, [id]: value }))} onCustomAnswer={setCustomAnswer} onAlwaysAllowed={setAlwaysAllowed} onResolve={resolve} onCancelQuestion={cancelQuestion} />}
       {openedPanel === 'summary' && <DialogDescription>{state.summary}</DialogDescription>}
