@@ -1,4 +1,4 @@
-import type { AvailableModel, ChatMessage, ChatSession, MessageBlock, ModelConfig, UploadAttachment } from './types';
+import type { AvailableModel, ChatMessage, ChatSession, LiveAssistant, MessageBlock, ModelConfig, UploadAttachment } from './types';
 
 const INVALID_RESPONSE = 'Invalid server response.';
 const MESSAGE_ROLES: ChatMessage['role'][] = ['user', 'assistant', 'toolResult', 'system'];
@@ -180,11 +180,74 @@ export function parseMessagesResponse(value: unknown) {
 
 export function parseRunRequest(value: unknown) {
   const item = record(value);
-  if (item.status !== 'pending' && item.status !== 'started' && item.status !== 'error') throw new Error(INVALID_RESPONSE);
-  const sessionId = optionalText(item.sessionId);
-  const runId = optionalText(item.runId);
-  if (item.status === 'started' && (!sessionId || !runId)) throw new Error(INVALID_RESPONSE);
-  return { status: item.status, sessionId, runId, message: optionalText(item.message) };
+  const { status } = item;
+  switch (status) {
+    case 'pending':
+      return { status };
+    case 'started': {
+      const sessionId = text(item.sessionId);
+      const runId = text(item.runId);
+      if (!sessionId || !runId) throw new Error(INVALID_RESPONSE);
+      return { status, sessionId, runId };
+    }
+    case 'error':
+      return { status, message: optionalText(item.message) };
+    default:
+      throw new Error(INVALID_RESPONSE);
+  }
+}
+
+type SocketEvent =
+  | { op: 'ping' }
+  | { op: 'hello'; running: string[] }
+  | { op: 'queue.changed' | 'session.deleted'; sessionId: string }
+  | { op: 'run.started'; sessionId: string; runId: string; requestId?: string }
+  | { op: 'run.done'; sessionId: string; runId: string; error?: string }
+  | { op: 'error'; requestId: string; message?: string }
+  | { op: 'msg'; sessionId: string; message: ChatMessage }
+  | ({ op: 'msg.delta' } & LiveAssistant);
+
+export function parseSocketEvent(raw: string): SocketEvent | undefined {
+  try {
+    const item = record(JSON.parse(raw));
+    const { op } = item;
+    switch (op) {
+      case 'ping':
+        return { op };
+      case 'hello':
+        return { op, running: Array.isArray(item.running) ? item.running.filter(id => typeof id === 'string') : [] };
+      case 'queue.changed':
+      case 'session.deleted':
+        return { op, sessionId: socketId(item.sessionId) };
+      case 'run.started':
+        return { op, sessionId: socketId(item.sessionId), runId: socketId(item.runId), requestId: optionalText(item.requestId) };
+      case 'run.done':
+        return { op, sessionId: socketId(item.sessionId), runId: socketId(item.runId), error: socketError(item) };
+      case 'error':
+        return { op, requestId: socketId(item.requestId), message: socketError(item) };
+      case 'msg':
+        return { op, sessionId: socketId(item.sessionId), message: parseChatMessage(item.message) };
+      case 'msg.delta':
+        return {
+          op, sessionId: socketId(item.sessionId), runId: socketId(item.runId), streamId: socketId(item.streamId),
+          revision: position(item.revision), text: text(item.text), done: boolean(item.done),
+          messageTs: optionalNumber(item.messageTs), responseId: optionalText(item.responseId),
+        };
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+function socketId(value: unknown) {
+  const id = text(value);
+  if (!id) throw new Error(INVALID_RESPONSE);
+  return id;
+}
+
+function socketError(item: Record<string, unknown>) {
+  if (typeof item.message === 'string') return item.message;
+  return typeof item.error === 'string' ? item.error : undefined;
 }
 
 export function parseStartedRun(value: unknown) {

@@ -7,6 +7,7 @@ import logging
 import re
 import time
 import uuid
+from typing import Literal
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query
@@ -147,54 +148,38 @@ async def get_native_session(session_id: str, brief: bool = Query(False)):
     }
 
 
+async def _session_action(
+    session_id: str, action: Literal["markRead", "markUnread", "archive", "unarchive", "share"],
+):
+    await _get_session(session_id)
+    return {"result": await _call(f"sessions.{action}", {
+        "accountId": ACCOUNT_ID, "sessionId": session_id,
+    }, mutation=True)}
+
+
 @router.post("/{session_id}/read")
 async def mark_native_session_read(session_id: str):
-    await _get_session(session_id)
-    result = await _call("sessions.markRead", {
-        "accountId": ACCOUNT_ID,
-        "sessionId": session_id,
-    }, mutation=True)
-    return {"result": result}
+    return await _session_action(session_id, "markRead")
 
 
 @router.post("/{session_id}/unread")
 async def mark_native_session_unread(session_id: str):
-    await _get_session(session_id)
-    result = await _call("sessions.markUnread", {
-        "accountId": ACCOUNT_ID,
-        "sessionId": session_id,
-    }, mutation=True)
-    return {"result": result}
+    return await _session_action(session_id, "markUnread")
 
 
 @router.post("/{session_id}/archive")
 async def archive_native_session(session_id: str):
-    await _get_session(session_id)
-    result = await _call("sessions.archive", {
-        "accountId": ACCOUNT_ID,
-        "sessionId": session_id,
-    }, mutation=True)
-    return {"result": result}
+    return await _session_action(session_id, "archive")
 
 
 @router.post("/{session_id}/unarchive")
 async def unarchive_native_session(session_id: str):
-    await _get_session(session_id)
-    result = await _call("sessions.unarchive", {
-        "accountId": ACCOUNT_ID,
-        "sessionId": session_id,
-    }, mutation=True)
-    return {"result": result}
+    return await _session_action(session_id, "unarchive")
 
 
 @router.post("/{session_id}/share")
 async def share_native_session(session_id: str):
-    await _get_session(session_id)
-    result = await _call("sessions.share", {
-        "accountId": ACCOUNT_ID,
-        "sessionId": session_id,
-    }, mutation=True)
-    return {"result": result}
+    return await _session_action(session_id, "share")
 
 
 @router.patch("/{session_id}")

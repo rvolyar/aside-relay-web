@@ -66,7 +66,6 @@ function loadDrafts(): Record<string, string> {
 export function App() {
   const chat = useChat();
   const sidebarMetadata = useSidebarMetadata(chat);
-  const shouldReduceMotion = useReducedMotion();
   const [isMobileLayout, setMobileLayout] = useState(() => matchMedia(MOBILE_LAYOUT_QUERY).matches);
   const useNativeFilePicker = isMobileLayout && matchMedia('(pointer: coarse)').matches;
   useEffect(() => {
@@ -136,7 +135,7 @@ export function App() {
   const viewportRef = useRef<HTMLDivElement>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const dockRef = useRef<HTMLDivElement>(null);
-  const hasTranscript = chat.messages.length > 0 || chat.pendingPrompt !== undefined || chat.isRunning || !!chat.liveAssistant?.text;
+  const hasTranscript = chat.messages.length > 0 || chat.pendingDraft !== undefined || chat.isRunning || !!chat.liveAssistant?.text;
   const hasFloatingDock = isMobileLayout && hasTranscript && !chat.authError;
   const effectiveFilesSessionId = filesSessionId ?? chat.sessionId;
   const workspaceTitle = workspaceState?.sessionId === chat.sessionId ? workspaceState?.title : undefined;
@@ -225,7 +224,12 @@ export function App() {
     finally { setStartingSidechat(false); }
   }
 
-  useEffect(() => { if (chat.recoveredDraft !== undefined) { setDraft(current => current ? current + '\n\n' + chat.recoveredDraft : chat.recoveredDraft || ''); chat.clearRecoveredDraft(); } }, [chat.recoveredDraft, chat.clearRecoveredDraft]);
+  useEffect(() => {
+    const recovered = chat.recoveredDraft;
+    if (!recovered) return;
+    if (recovered.prompt) setDraft(current => current ? current + '\n\n' + recovered.prompt : recovered.prompt);
+    chat.clearRecoveredDraft();
+  }, [chat.recoveredDraft, chat.clearRecoveredDraft]);
   useEffect(() => {
     const previous = announcedRunRef.current;
     setAnnouncement(chat.isRunning ? 'Response in progress.' : previous.isRunning && previous.sessionId === chat.sessionId ? 'Response ended.' : '');
@@ -304,8 +308,9 @@ export function App() {
   useEffect(() => {
     if (!chat.isReady || !('serviceWorker' in navigator)) return;
     function openNotification(event: MessageEvent<unknown>) {
-      if (typeof event.data !== 'object' || event.data === null || Reflect.get(event.data, 'type') !== 'open-conversation') return;
-      const url = Reflect.get(event.data, 'url');
+      const data: unknown = event.data;
+      if (!isRecord(data) || data.type !== 'open-conversation') return;
+      const { url } = data;
       if (typeof url !== 'string') return;
       let target: URL;
       try { target = new URL(url, location.origin); } catch { return; }

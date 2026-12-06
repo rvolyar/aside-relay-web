@@ -99,6 +99,8 @@ export type UploadAttachment = {
   url: string
 }
 
+export type ComposerDraft = { prompt: string; attachments: UploadAttachment[] }
+
 export type ModelConfig = { provider: string; modelId: string; thinkingLevel: string; fastMode: boolean }
 export type RunOptions = { mode?: 'default' | 'incognito'; projectId?: string }
 export type AvailableModel = { id: string; name: string; provider: string; thinkingLevels: string[]; supportsFastMode: boolean }
@@ -131,21 +133,16 @@ export type UseChat = {
   queuedMessages: QueuedMessage[]
   isRunning: boolean
   isLoadingSessions: boolean
-  isLoadingMore: boolean
   authError?: string
   sessionId?: string
-  pendingPrompt?: string
-  pendingAttachments: UploadAttachment[]
-  recoveredDraft?: string
-  recoveredAttachments: UploadAttachment[]
+  pendingDraft?: ComposerDraft
+  recoveredDraft?: ComposerDraft
   searchQuery: string
   sessions: ChatSession[]
   messages: ChatMessage[]
   olderMessageState?: "ready" | "loading" | "error"
   liveAssistant?: LiveAssistant
   hasMore: boolean
-  total: number
-  matched: number
   toasts: Toast[]
   setSearchQuery: (query: string) => void
   saveToken: (token: string) => Promise<boolean>
@@ -153,7 +150,6 @@ export type UseChat = {
   refreshSessions: () => Promise<void>
   refreshMessages: () => Promise<boolean>
   loadOlderMessages: (beforePrepend?: (signal: AbortSignal) => void | Promise<void>) => Promise<void>
-  loadMore: () => Promise<void>
   openSession: (sessionId: string, shouldNavigate?: boolean, options?: { keepCurrentOnFailure: boolean; signal?: AbortSignal }) => Promise<boolean>
   newChat: () => void
   send: (prompt: string, attachments?: UploadAttachment[], model?: ModelConfig, options?: RunOptions) => Promise<boolean | undefined>
@@ -167,6 +163,7 @@ export type UseChat = {
   upload: (file: File) => Promise<UploadAttachment>
   deleteSession: (sessionId: string) => Promise<boolean>
   updateSession: (sessionId: string, settings: SessionSettings, previousSettings?: SessionSettings) => Promise<boolean>
+  pendingSessionSettings: (id: string) => SessionSettings
   abort: () => Promise<boolean>
   clearRecoveredDraft: () => void
   dismissToast: (toastId: string) => void

@@ -466,6 +466,31 @@ async def live_sessions() -> list[dict]:
     return items
 
 
+_SUSPENSION_LABELS = {
+    "approval": "Awaiting approval",
+    "action-confirmation": "Awaiting confirmation",
+    "ask-user-question": "Awaiting answer",
+}
+_SESSION_LABELS = {
+    "running": "Running",
+    "suspended": "Waiting",
+    "interrupted": "Interrupted",
+    "errored": "Task failed",
+    "idle": "Idle",
+}
+
+
+def _session_state(item: dict) -> dict:
+    suspension = item.get("suspension")
+    kind = suspension.get("kind") if isinstance(suspension, dict) else None
+    status = item.get("status") or "idle"
+    return {
+        "status": status,
+        "statusLabel": _SUSPENSION_LABELS.get(kind) or _SESSION_LABELS.get(status, status.capitalize()),
+        "suspensionKind": kind,
+    }
+
+
 async def native_session_previews(*, limit: int = 50, cursor: int = 0,
                                   q: str | None = None,
                                   archived: str = "exclude",
@@ -499,29 +524,11 @@ async def native_session_previews(*, limit: int = 50, cursor: int = 0,
         next_cursor = cursor + limit if len(items) == limit else None
     decorated = []
     for item in items:
-        suspension = item.get("suspension") if isinstance(item.get("suspension"), dict) else None
-        suspension_kind = suspension.get("kind") if suspension else None
-        status = item.get("status") or "idle"
-        status_label = {
-            "approval": "Awaiting approval",
-            "action-confirmation": "Awaiting confirmation",
-            "ask-user-question": "Awaiting answer",
-        }.get(suspension_kind) or {
-            "running": "Running",
-            "suspended": "Waiting",
-            "interrupted": "Interrupted",
-            "errored": "Task failed",
-            "idle": "Idle",
-        }.get(status, status.capitalize())
+        state = _session_state(item)
         decorated.append({
-            **item,
-            "statusLabel": status_label,
-            "suspensionKind": suspension_kind,
+            **item, "statusLabel": state["statusLabel"], "suspensionKind": state["suspensionKind"],
         })
-    return {
-        "items": decorated,
-        "nextCursor": next_cursor,
-    }
+    return {"items": decorated, "nextCursor": next_cursor}
 
 
 async def _previews_with_unassigned(value: dict, project_ids: set[str]) -> tuple[list[dict], int | None]:
@@ -862,26 +869,10 @@ async def list_sessions(client: httpx.AsyncClient, *, limit: int = 30,
         s = live.get(sid) or {}
         run = s.get("latestRun") or {}
         usage = run.get("tokenUsage") or {}
-        suspension = s.get("suspension") if isinstance(s.get("suspension"), dict) else None
-        suspension_kind = suspension.get("kind") if suspension else None
-        status = s.get("status") or "idle"
-        status_label = {
-            "approval": "Awaiting approval",
-            "action-confirmation": "Awaiting confirmation",
-            "ask-user-question": "Awaiting answer",
-        }.get(suspension_kind) or {
-            "running": "Running",
-            "suspended": "Waiting",
-            "interrupted": "Interrupted",
-            "errored": "Task failed",
-            "idle": "Idle",
-        }.get(status, status.capitalize())
         items.append({
             "id": sid,
             "title": (s.get("title") or title or "Untitled conversation")[:120],
-            "status": status,
-            "statusLabel": status_label,
-            "suspensionKind": suspension_kind,
+            **_session_state(s),
             "incognito": s.get("incognito") is True,
             "unread": bool(s.get("unread")),
             "isPinned": sid in pins,

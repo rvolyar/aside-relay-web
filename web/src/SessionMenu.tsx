@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import { Archive, ArchiveRestore, Check, Copy, Files, FolderInput, Link, Mail, MailOpen, Pencil, Pin, PinOff, Share2, Trash2 } from 'lucide-react';
 import type { UseChat } from './types';
-import { parseProjects, parseSessionDetails } from './responses';
+import { isRecord, parseProjects, parseSessionDetails } from './responses';
 import { PopoverMenu } from './PopoverMenu';
 import { tokens } from './tokens.stylex';
 import { ICON_STROKE, RENAME_CONVERSATION_TITLE, SESSION_CHANGE_EVENT, styles as ui } from './ui';
@@ -52,7 +52,7 @@ export function SessionMenu({ target, chat, onClose, onRename, onDelete, onFiles
     setBusy(true); onClose();
     try {
       const response = await chat.request('/api/native/sessions/' + encodeURIComponent(target.id) + '/share', { method: 'POST' });
-      const result = await response.json() as unknown;
+      const result: unknown = await response.json();
       const snapshotUrl = readSnapshotUrl(result);
       if (!snapshotUrl) throw new Error();
       if (navigator.share) await navigator.share({ title, text: title, url: snapshotUrl });
@@ -66,7 +66,7 @@ export function SessionMenu({ target, chat, onClose, onRename, onDelete, onFiles
 
   async function updatePinned() {
     onClose();
-    if (await chat.updateSession(target.id, { isPinned: !isPinned }, { isPinned })) window.dispatchEvent(new Event(SESSION_CHANGE_EVENT));
+    await chat.updateSession(target.id, { isPinned: !isPinned }, { isPinned });
   }
 
   if (dialog === 'project') return <MoveConversationDialog sessionId={target.id} currentProjectId={target.projectId} chat={chat} notify={notify} onClose={onClose} />;
@@ -94,7 +94,7 @@ function MoveConversationDialog({ sessionId, currentProjectId, chat, notify, onC
   useEffect(() => {
     const controller = new AbortController();
     void chat.request('/api/native/projects', { cache: 'no-store', signal: controller.signal }).then(async response => {
-      const result = await response.json() as unknown;
+      const result: unknown = await response.json();
       if (!controller.signal.aborted) setProjects(parseProjects(result));
     }).catch(() => { if (!controller.signal.aborted) notify('Could not load projects.', 'error'); }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
@@ -119,9 +119,8 @@ function MoveConversationDialog({ sessionId, currentProjectId, chat, notify, onC
 }
 
 function readSnapshotUrl(value: unknown) {
-  if (typeof value !== 'object' || value === null) return;
-  const result = Reflect.get(value, 'result');
-  const candidates = [Reflect.get(value, 'url'), Reflect.get(value, 'shareUrl'), typeof result === 'object' && result !== null ? Reflect.get(result, 'url') : undefined];
+  if (!isRecord(value)) return;
+  const candidates = [value.url, value.shareUrl, isRecord(value.result) ? value.result.url : undefined];
   return candidates.find((candidate): candidate is string => typeof candidate === 'string' && /^https?:\/\//.test(candidate));
 }
 
@@ -131,7 +130,7 @@ export function RenameConversation({ session, chat, onClose }: { session: Conver
   return <Dialog title={RENAME_CONVERSATION_TITLE} initialFocus={input} onClose={onClose}><form onSubmit={event => {
     event.preventDefault(); if (!title.trim()) return;
     const nextTitle = title.trim(); onClose();
-    void chat.updateSession(session.id, { title: nextTitle }, { title: session.title }).then(isUpdated => { if (isUpdated) window.dispatchEvent(new Event(SESSION_CHANGE_EVENT)); });
+    void chat.updateSession(session.id, { title: nextTitle }, { title: session.title });
   }}>
     <DialogDescription>Choose a name for this conversation.</DialogDescription>
     <input ref={input} aria-label="Conversation name" maxLength={120} value={title} {...stylex.props(ui.field)} onChange={event => setTitle(event.target.value)} />

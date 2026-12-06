@@ -1,0 +1,28 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": { "correctness": "off" },
+  "rules": {
+    "complexity": ["warn", { "max": 20, "variant": "modified" }],
+    "max-depth": ["warn", 4],
+    "no-empty": ["error", { "allowEmptyCatch": true }],
+    "no-unreachable": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/no-unsafe-type-assertion": "error",
+    "typescript/switch-exhaustiveness-check": "error"
+  },
+  "overrides": [
+    {
+      "files": ["web/src/browser.ts", "web/src/responses.ts", "web/src/useAutoRefresh.ts"],
+      "rules": {
+        "complexity": ["error", { "max": 16, "variant": "modified" }],
+        "max-depth": ["error", 3]
+      }
+    }
+  ]
+}

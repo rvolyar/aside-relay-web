@@ -92,6 +92,16 @@ test('applying a theme updates both the page palette and iOS status-bar metadata
   }
 })
 
+test('the iOS theme color is set before CSS loads', () => {
+  const environment = installDom()
+  try {
+    applyTheme('dark')
+    assert.equal(document.querySelector('meta[name="theme-color"]').content, '#000000')
+  } finally {
+    environment.restore()
+  }
+})
+
 test('visual theme exports the active app colors and dark-mode chart contrast', () => {
   const environment = installDom()
   try {

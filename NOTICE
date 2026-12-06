@@ -6,22 +6,12 @@ aside-relay is derived from aside-remote by its original contributors.
 
 Bundled third-party code
 ------------------------
-web/vendor/highlight.min.js and web/vendor/lang-*.min.js
-  highlight.js — BSD 3-Clause License
+highlight.js is included through lowlight (BSD 3-Clause License).
   https://github.com/highlightjs/highlight.js
 
 web/vendor/mermaid.min.js
   mermaid — MIT License
   https://github.com/mermaid-js/mermaid
-
-web/vendor/remixicon.symbol.svg
-  Remix Icon 4.9.1 — Remix Icon License v1.0 (January 2026)
-  Copyright (c) 2017–2026 Remix Design
-  https://github.com/Remix-Design/RemixIcon
-  Source: https://registry.npmjs.org/remixicon/-/remixicon-4.9.1.tgz
-  This sprite contains only the UI symbols used by aside-relay.
-  Original symbol paths and view boxes are unchanged.
-  The full license is in web/vendor/remixicon.LICENSE.
 
 Wanted Sans is proxied at runtime from jsDelivr and cached locally (SIL Open Font License).
 

@@ -80,20 +80,20 @@ export function Artifacts({ sessionId, request, notify, onClose, onZoom }: {
   const isPatch = selected !== undefined && /\.(?:diff|patch)$/i.test(selected.name);
 
   async function rename(name: string) {
-    if (!selected || !name.trim()) return;
+    if (!selectedUrl || !name.trim()) return;
     setSaving(true);
     try {
-      await request(selectedUrl!, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.trim() }) });
+      await request(selectedUrl, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.trim() }) });
       setRenaming(false); await load(); notify('File renamed.', 'success');
     } catch (error) { notify(error instanceof Error ? error.message : 'Could not rename this file.', 'error'); }
     finally { setSaving(false); }
   }
 
   async function remove() {
-    if (!selected) return;
+    if (!selectedUrl) return;
     setSaving(true);
     try {
-      await request(selectedUrl!, { method: 'DELETE' });
+      await request(selectedUrl, { method: 'DELETE' });
       setDeleting(false); setSelected(undefined); await load(); notify('File deleted.', 'success');
     } catch (error) { notify(error instanceof Error ? error.message : 'Could not delete this file.', 'error'); }
     finally { setSaving(false); }
@@ -103,14 +103,14 @@ export function Artifacts({ sessionId, request, notify, onClose, onZoom }: {
     <div {...stylex.props(styles.header)}><div><h2 {...stylex.props(styles.title)}>Files</h2><p {...stylex.props(styles.subtitle)}>{!isLoading && !hasListError && `${items.length} ${items.length === 1 ? 'file' : 'files'} from this conversation`}</p></div>{selected && <div {...stylex.props(styles.actions)}><Button size="compact" onClick={() => { void navigator.clipboard.writeText(selected.absolutePath).then(() => notify('File path copied.', 'success'), () => notify('Could not copy the file path.', 'error')); }}><Copy size={16} />Copy path</Button><HapticPress><Button size="compact" onClick={() => setRenaming(true)}><Pencil size={16} />Rename</Button></HapticPress><Button size="compact" variant="danger" onClick={() => setDeleting(true)}><Trash2 size={16} />Delete</Button></div>}</div>
     <div {...stylex.props(styles.layout)}>
       <div {...stylex.props(styles.list)}>{isLoading && <p role="status" {...stylex.props(styles.empty)}>Loading…</p>}{hasListError && <PreviewError message="Could not load files." onRetry={() => setListRevision(value => value + 1)} />}{!isLoading && !hasListError && items.length === 0 && <p {...stylex.props(styles.empty)}>No output files yet.</p>}{items.map(item => <button type="button" key={item.path} aria-current={selected?.path === item.path} {...stylex.props(styles.item, selected?.path === item.path && styles.selectedItem)} onClick={() => setSelected(item)}>{fileIcon(item)}<span {...stylex.props(styles.itemText)}><strong {...stylex.props(styles.itemName)}>{item.name}</strong><small {...stylex.props(styles.itemMeta)}>{formatBytes(item.bytes)} · {new Date(item.mtime).toLocaleString()}</small></span></button>)}</div>
-      <div {...stylex.props(styles.preview)}>{selected ? <>
+      <div {...stylex.props(styles.preview)}>{selected && selectedUrl ? <>
         <div {...stylex.props(styles.previewHeader)}><span title={selected.path} {...stylex.props(styles.previewPath)}>{selected.path}</span><a href={`${selectedUrl}?download=true`} download={selected.name} {...stylex.props(styles.download)}><Download size={17} />Download</a></div>
-        {selected.kind === 'image' && (onZoom ? <button type="button" aria-label={`Open ${selected.name}`} {...stylex.props(styles.mediaButton)} onClick={() => onZoom(selectedUrl!)}><img src={selectedUrl} alt={selected.name} {...stylex.props(styles.media)} /></button> : <img src={selectedUrl} alt={selected.name} {...stylex.props(styles.media)} />)}
+        {selected.kind === 'image' && (onZoom ? <button type="button" aria-label={`Open ${selected.name}`} {...stylex.props(styles.mediaButton)} onClick={() => onZoom(selectedUrl)}><img src={selectedUrl} alt={selected.name} {...stylex.props(styles.media)} /></button> : <img src={selectedUrl} alt={selected.name} {...stylex.props(styles.media)} />)}
         {selected.kind === 'pdf' && <iframe src={selectedUrl} title={selected.name} {...stylex.props(styles.frame)} />}
         {selected.kind === 'html' && <iframe src={selectedUrl} title={selected.name} sandbox="" {...stylex.props(styles.frame)} />}
         {selected.kind === 'text' && (previewError ? <PreviewError message={previewError} onRetry={() => setPreviewRevision(value => value + 1)} /> : textPreview !== undefined && (isPatch || looksLikeDiff(textPreview)) ? <div {...stylex.props(styles.diff)}><DiffView source={textPreview} assumeDiff={isPatch} notify={notify} /></div> : <pre {...stylex.props(styles.code)}>{textPreview ?? 'Loading preview…'}</pre>)}
         {selected.kind === 'csv' && (previewError ? <PreviewError message={previewError} onRetry={() => setPreviewRevision(value => value + 1)} /> : <CsvPreview content={textPreview} />)}
-        {mediaFormat && <MediaPlayer key={selectedUrl} src={selectedUrl!} title={selected.name} format={mediaFormat} />}
+        {mediaFormat && <MediaPlayer key={selectedUrl} src={selectedUrl} title={selected.name} format={mediaFormat} />}
         {selected.kind === 'binary' && !mediaFormat && <div {...stylex.props(styles.emptyPreview)}><File size={36} /><p {...stylex.props(styles.emptyText)}>This file cannot be previewed here.</p><a href={`${selectedUrl}?download=true`} download={selected.name} {...stylex.props(styles.emptyLink)}>Download file</a></div>}
       </> : <div {...stylex.props(styles.emptyPreview)}><FileText size={36} /><p {...stylex.props(styles.emptyText)}>Select a file to preview it.</p></div>}</div>
     </div>

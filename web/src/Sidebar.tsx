@@ -1,13 +1,13 @@
-import { parseProjects } from './responses';
+import { isRecord, parseProjects } from './responses';
 import { APP_NAME } from './brand';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import { Virtuoso } from 'react-virtuoso';
 import { ArrowDownUp, AtSign, Check, ChevronDown, ChevronRight, Ellipsis, EyeOff, Grid2X2, List, Pin, Plus, Search, Settings2, X } from 'lucide-react';
-import type { ChatSession, SessionSettings, UseChat } from './types';
+import type { ChatSession, UseChat } from './types';
 import type { SessionMenuTarget } from './SessionMenu';
 import { tokens } from './tokens.stylex';
-import { DEFAULT_RECENT_CHAT_LIMIT, ICON_STROKE, SESSION_CHANGE_EVENT, BrowserIcon, IconButton, styles as ui } from './ui';
+import { DEFAULT_RECENT_CHAT_LIMIT, ICON_STROKE, SESSION_CHANGE_EVENT, SessionSettingsChanged, BrowserIcon, IconButton } from './ui';
 import { Button } from './Button';
 import { HapticPress } from './haptics';
 import { PopoverMenu } from './PopoverMenu';
@@ -62,7 +62,7 @@ export function useSidebarMetadata({ request, isReady, authError }: Pick<UseChat
       try {
         const response = await request('/api/native/workspace/preferences', { signal: controller.signal });
         const value: unknown = await response.json();
-        const preference = typeof value === 'object' && value !== null ? Reflect.get(value, 'sidebarRecentChatLimit') : undefined;
+        const preference = isRecord(value) ? value.sidebarRecentChatLimit : undefined;
         const limit = typeof preference === 'string' ? Number(preference) : preference;
         if (!controller.signal.aborted && currentGeneration === generation && typeof limit === 'number' && Number.isSafeInteger(limit) && limit >= 1 && limit <= 50) setRecentLimit(limit);
       } catch { /* Preserve the last known preference while disconnected. */ }
@@ -113,7 +113,6 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
   const [refreshRevision, setRefreshRevision] = useState(0);
   const chatSessionsRef = useRef(chat.sessions);
   const nativeSessionsRef = useRef(nativeSessions);
-  const pendingSettingsRef = useRef(new Map<string, SessionSettings>());
   const nativeQueryRef = useRef('');
   const activeQueryRef = useRef('');
   const loadMoreControllerRef = useRef<AbortController | undefined>(undefined);
@@ -147,7 +146,7 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
         if (result.items.length === 0) break;
       }
       if (signal.aborted || activeQueryRef.current !== queryKey) return;
-      setNativeSessions(items.map(item => ({ ...item, ...pendingSettingsRef.current.get(item.id) })));
+      setNativeSessions(items.map(item => ({ ...item, ...chat.pendingSessionSettings(item.id) })));
       setNextCursor(next);
       setResolvedQuery(queryKey);
     } catch {
@@ -160,7 +159,7 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
     } finally {
       if (!signal.aborted && activeQueryRef.current === activeQuery) setLoadingNative(false);
     }
-  }, [activeQuery, chat.request, chat.searchQuery, chatSessionsRevision, isExpanded, projectIds, refreshRevision, sort, statuses, view]);
+  }, [activeQuery, chat.pendingSessionSettings, chat.request, chat.searchQuery, chatSessionsRevision, isExpanded, projectIds, refreshRevision, sort, statuses, view]);
   useAutoRefresh(loadNative, NATIVE_REFRESH_INTERVAL_MS, isExpanded);
   useEffect(() => {
     loadMoreControllerRef.current?.abort();
@@ -170,20 +169,10 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
   useEffect(() => () => loadMoreControllerRef.current?.abort(), []);
   useEffect(() => {
     const refresh = (event: Event) => {
-      if (event instanceof CustomEvent) {
-        const detail: unknown = event.detail;
-        if (typeof detail === 'object' && detail !== null && 'id' in detail && typeof detail.id === 'string' && 'settings' in detail && typeof detail.settings === 'object' && detail.settings !== null) {
-          const value = detail.settings;
-          const settings: SessionSettings = {
-            ...('title' in value && typeof value.title === 'string' ? { title: value.title } : {}),
-            ...('isPinned' in value && typeof value.isPinned === 'boolean' ? { isPinned: value.isPinned } : {}),
-            ...('unread' in value && typeof value.unread === 'boolean' ? { unread: value.unread } : {}),
-            ...('archived' in value && typeof value.archived === 'boolean' ? { archived: value.archived } : {}),
-          };
-          if ('isPending' in detail && detail.isPending === true) pendingSettingsRef.current.set(detail.id, { ...pendingSettingsRef.current.get(detail.id), ...settings });
-          else pendingSettingsRef.current.delete(detail.id);
-          setNativeSessions(current => current.map(session => session.id === detail.id ? { ...session, ...settings } : session));
-        }
+      if (event instanceof SessionSettingsChanged) {
+        setNativeSessions(current => current.map(session =>
+          session.id === event.sessionId ? { ...session, ...event.settings } : session,
+        ));
       }
       setRefreshRevision(current => current + 1);
     };
@@ -211,7 +200,7 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
       const response = await chat.request(nativeSessionsUrl({ view, sort, projectIds, statuses, query: chat.searchQuery, cursor: nextCursor, limit: NATIVE_PAGE_SIZE }), { cache: 'no-store', signal: controller.signal });
       const result = readNativePage(await response.json(), view === 'archived');
       if (controller.signal.aborted || activeQueryRef.current !== queryKey) return;
-      setNativeSessions(current => [...current, ...result.items.filter(item => !current.some(existing => existing.id === item.id)).map(item => ({ ...item, ...pendingSettingsRef.current.get(item.id) }))]);
+      setNativeSessions(current => [...current, ...result.items.filter(item => !current.some(existing => existing.id === item.id)).map(item => ({ ...item, ...chat.pendingSessionSettings(item.id) }))]);
       setNextCursor(result.nextCursor != null && result.nextCursor > nextCursor ? result.nextCursor : null);
     } catch { if (!controller.signal.aborted && activeQueryRef.current === queryKey) setNativeError(true); }
     finally {
@@ -329,14 +318,13 @@ function projectRows(sessions: SidebarSession[], projects: Project[], sort: Side
     else sections.set(session.projectId, [session]);
   }
 
-  const orderedIds = [...sections.keys()].sort((left, right) => {
+  const orderedSections = [...sections].sort(([left], [right]) => {
     if (left === undefined) return 1;
     if (right === undefined) return -1;
     return (projectDetails.get(left)?.index ?? Infinity) - (projectDetails.get(right)?.index ?? Infinity)
       || left.localeCompare(right);
   });
-  return orderedIds.flatMap(id => {
-    const items = sections.get(id)!;
+  return orderedSections.flatMap(([id, items]) => {
     items.sort((left, right) =>
       (prioritizePinned ? Number(right.isPinned) - Number(left.isPinned) : 0)
       || (sort === 'newest' ? right.mtime - left.mtime : left.mtime - right.mtime),
@@ -392,19 +380,19 @@ function nativeSessionsUrl({ view, sort, projectIds, statuses, query, cursor, li
 }
 
 function readNativePage(value: unknown, isArchived: boolean) {
-  if (typeof value !== 'object' || value === null) return { items: [], nextCursor: null };
-  const list = Reflect.get(value, 'items') ?? Reflect.get(value, 'sessions');
+  if (!isRecord(value)) return { items: [], nextCursor: null };
+  const list = value.items ?? value.sessions;
   if (!Array.isArray(list)) return { items: [], nextCursor: null };
   const items = list.flatMap((item): SidebarSession[] => {
-    if (typeof item !== 'object' || item === null) return [];
-    const id = Reflect.get(item, 'id');
+    if (!isRecord(item)) return [];
+    const id = item.id;
     if (typeof id !== 'string') return [];
-    const updatedAt = stringValue(Reflect.get(item, 'updatedAt')) || new Date(0).toISOString();
-    const seconds = dateSeconds(Reflect.get(item, 'mtime') ?? updatedAt);
-    const status = stringValue(Reflect.get(item, 'status')) || 'idle';
-    return [{ id, title: stringValue(Reflect.get(item, 'title')) || 'Untitled conversation', status, unread: Boolean(Reflect.get(item, 'unread')), isPinned: Boolean(Reflect.get(item, 'pinned') ?? Reflect.get(item, 'isPinned')), updatedAt, mtime: seconds, preview: stringValue(Reflect.get(item, 'preview')), lastPrompt: stringValue(Reflect.get(item, 'lastPrompt')), bytes: 0, hasLog: true, archived: isArchived, projectId: stringValue(Reflect.get(item, 'projectId')) || undefined, statusLabel: stringValue(Reflect.get(item, 'statusLabel')) || statusLabel(status), suspensionKind: stringValue(Reflect.get(item, 'suspensionKind')) || undefined }];
+    const updatedAt = stringValue(item.updatedAt) || new Date(0).toISOString();
+    const seconds = dateSeconds(item.mtime ?? updatedAt);
+    const status = stringValue(item.status) || 'idle';
+    return [{ id, title: stringValue(item.title) || 'Untitled conversation', status, unread: Boolean(item.unread), isPinned: Boolean(item.pinned ?? item.isPinned), updatedAt, mtime: seconds, preview: stringValue(item.preview), lastPrompt: stringValue(item.lastPrompt), bytes: 0, hasLog: true, archived: isArchived, projectId: stringValue(item.projectId) || undefined, statusLabel: stringValue(item.statusLabel) || statusLabel(status), suspensionKind: stringValue(item.suspensionKind) || undefined }];
   });
-  const cursor = Reflect.get(value, 'nextCursor');
+  const cursor = value.nextCursor;
   return { items, nextCursor: typeof cursor === 'number' && Number.isSafeInteger(cursor) && cursor >= 0 ? cursor : null };
 }
 

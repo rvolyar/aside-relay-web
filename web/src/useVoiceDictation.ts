@@ -1,3 +1,4 @@
+import { isRecord } from "./responses"
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { UseChat } from './types';
 
@@ -36,8 +37,8 @@ export function useVoiceDictation(request: UseChat['request'], isConnected: bool
     async function checkAvailability() {
       try {
         const response = await request('/api/transcribe', { cache: 'no-store', signal: controller.signal });
-        const value = await response.json();
-        if (!controller.signal.aborted) setAvailable(value?.available === true);
+        const value: unknown = await response.json();
+        if (!controller.signal.aborted) setAvailable(isRecord(value) && value.available === true);
       } catch {
         if (!controller.signal.aborted) setAvailable(false);
       }
@@ -154,8 +155,8 @@ export function useVoiceDictation(request: UseChat['request'], isConnected: bool
     let text: string;
     try {
       const response = await request('/api/transcribe', { method: 'POST', body: audio, signal: capture.controller.signal });
-      const value = await response.json();
-      text = typeof value?.text === 'string' ? value.text.trim() : '';
+      const value: unknown = await response.json();
+      text = isRecord(value) && typeof value.text === 'string' ? value.text.trim() : '';
     } catch {
       fail(capture, 'Could not transcribe the recording. Try again.');
       return;

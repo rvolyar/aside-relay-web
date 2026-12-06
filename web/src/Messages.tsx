@@ -1,4 +1,5 @@
-import { Children, createContext, forwardRef, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { isRecord } from "./responses"
+import { isValidElement, Children, createContext, forwardRef, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { HTMLAttributes, ReactNode, RefObject } from 'react';
 import { Virtuoso } from 'react-virtuoso';
 import type { ListProps, VirtuosoHandle } from 'react-virtuoso';
@@ -22,7 +23,7 @@ import { FileDownload, getMediaFormat, MediaPlayer, type MediaFormat } from './M
 import { PdfPreview } from './PdfPreview';
 import { isIOSHomeScreenApp } from './relayNavigation';
 import { Button } from './Button';
-import { Dialog, DialogActions, DialogDescription } from './Dialog';
+import { Dialog, DialogDescription } from './Dialog';
 import { DraftCard } from './DraftCard';
 import { DRAFT_LANGUAGES, parseDraft } from './drafts';
 
@@ -42,7 +43,7 @@ const PREVIEW_HEIGHT = 'clamp(240px, 62svh, 560px)';
 type HistoryControls = Pick<UseChat, 'olderMessageState' | 'loadOlderMessages'>;
 type MessageListContext = HistoryControls & { firstItemIndex: number; stabilizeScroll: boolean; showJump: boolean; jumpToLatest: () => void };
 type HistoryGroup = { kind: 'message'; message: ChatMessage } | { kind: 'activity'; messages: ChatMessage[] };
-type MessageGroup = HistoryGroup | { kind: 'pending' | 'live' | 'working' | 'paused' } | { kind: 'queue'; index: number };
+type MessageGroup = HistoryGroup | { kind: 'pending'; draft: NonNullable<UseChat['pendingDraft']> } | { kind: 'live' | 'working' | 'paused' } | { kind: 'queue'; index: number };
 
 const ChatList = forwardRef<HTMLDivElement, ListProps & { context?: MessageListContext }>(function ChatList({ context, ...props }, ref) {
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -215,7 +216,7 @@ function prepareHistory(messages: ChatMessage[]) {
 function textContent(node: ReactNode): string {
   return Children.toArray(node).map(child => {
     if (typeof child === 'string' || typeof child === 'number') return String(child);
-    if (typeof child === 'object' && 'props' in child) return textContent((child.props as { children?: ReactNode }).children);
+    if (isValidElement<{ children?: ReactNode }>(child)) return textContent(child.props.children);
     return '';
   }).join('');
 }
@@ -232,7 +233,8 @@ function CopyButton({ text, notify }: { text: string; notify: (text: string, kin
 function CodeBlock({ children, notify, isIncomplete, onAction }: { children: ReactNode; notify: (text: string, kind?: 'success' | 'error') => void; isIncomplete: boolean; onAction?: (text: string) => void }) {
   const code = textContent(children);
   const child = Children.toArray(children)[0];
-  const language = typeof child === 'object' && 'props' in child ? (child.props as { className?: string }).className?.match(/language-(\S+)/)?.[1] : undefined;
+  const className = isValidElement(child) && isRecord(child.props) ? child.props.className : undefined;
+  const language = typeof className === 'string' ? className.match(/language-(\S+)/)?.[1] : undefined;
   if (language === 'mermaid') return <Diagram source={code} notify={notify} />;
   if (language === 'diff' || language === 'patch' || language === 'udiff') return <DiffView source={code} assumeDiff isStreaming={isIncomplete} notify={notify} />;
   if ((!language || language === 'text' || language === 'plaintext' || language === 'console' || language === 'bash' || language === 'shell') && looksLikeDiff(code)) return <DiffView source={code} isStreaming={isIncomplete} notify={notify} />;
@@ -253,11 +255,9 @@ function Visual({ source, notify }: { source: string; notify: (text: string, kin
   useEffect(() => {
     const sendTheme = () => frameRef.current?.contentWindow?.postMessage({ type: VISUAL_MESSAGE_PREFIX + 'theme', id, ...visualTheme() }, '*');
     const receive = (event: MessageEvent<unknown>) => {
-      if (event.source !== frameRef.current?.contentWindow || typeof event.data !== 'object' || event.data === null) return;
-      const data = event.data;
-      if (Reflect.get(data, 'id') !== id) return;
-      const type = Reflect.get(data, 'type');
-      if (type === VISUAL_MESSAGE_PREFIX + 'ready') sendTheme();
+      if (event.source !== frameRef.current?.contentWindow || !isRecord(event.data)) return;
+      const { type, id: frameId } = event.data;
+      if (frameId === id && type === VISUAL_MESSAGE_PREFIX + 'ready') sendTheme();
     };
     window.addEventListener('message', receive);
     const observer = new MutationObserver(sendTheme);
@@ -302,14 +302,14 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
   stabilizeScroll: boolean;
   showJump: boolean;
 }) {
-  const { messages, pendingPrompt, liveAssistant, isRunning } = chat;
+  const { messages, pendingDraft, liveAssistant, isRunning } = chat;
   const [isNavigatingTurns, setNavigatingTurns] = useState(false);
   const [initialMessageSeq, setInitialMessageSeq] = useState(messages[0]?.seq);
   if (initialMessageSeq === undefined && messages[0]) setInitialMessageSeq(messages[0].seq);
   const shouldReduceMotion = useReducedMotion();
   const { groups: history, lastConversationSeq, messageById, results, sources } = useMemo(() => prepareHistory(messages), [messages]);
   const sendDraftAction = useCallback((prompt: string) => { void chat.send(prompt); }, [chat.send]);
-  const onDraftAction = !isRunning && pendingPrompt === undefined && !chat.queuedMessages.length ? sendDraftAction : undefined;
+  const onDraftAction = !isRunning && pendingDraft === undefined && !chat.queuedMessages.length ? sendDraftAction : undefined;
   const { handlers, menu, selectableId } = useMessageMenu({ textForMessage: id => {
     if (liveAssistant?.streamId === id) return formatCitations({ text: liveAssistant.text, sources, isStreaming: !liveAssistant.done });
     const message = messageById.get(id);
@@ -369,22 +369,21 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
     return () => { observer.disconnect(); cancelAnimationFrame(scrollFrameRef.current); };
   }, [listRef]);
   useLayoutEffect(() => {
-    if (pendingPrompt !== undefined || chat.queuedMessages.length > queueCountRef.current) { isFollowingRef.current = true; listRef.current?.scrollToIndex(initialLocation); }
+    if (pendingDraft !== undefined || chat.queuedMessages.length > queueCountRef.current) { isFollowingRef.current = true; listRef.current?.scrollToIndex(initialLocation); }
     queueCountRef.current = chat.queuedMessages.length;
-  }, [pendingPrompt, chat.queuedMessages.length, listRef]);
-  const hasPendingPrompt = pendingPrompt !== undefined;
+  }, [pendingDraft, chat.queuedMessages.length, listRef]);
   const hasLiveAssistant = Boolean(liveAssistant?.text);
   const queuedCount = chat.queuedMessages.length;
   const { isQueuePaused } = chat;
   const groups = useMemo(() => {
     const rows: MessageGroup[] = [...history];
-    if (hasPendingPrompt) rows.push({ kind: 'pending' });
+    if (pendingDraft) rows.push({ kind: 'pending', draft: pendingDraft });
     if (hasLiveAssistant) rows.push({ kind: 'live' });
     else if (isRunning) rows.push({ kind: 'working' });
     for (let index = 0; index < queuedCount; index++) rows.push({ kind: 'queue', index });
     if (isQueuePaused) rows.push({ kind: 'paused' });
     return rows;
-  }, [history, hasPendingPrompt, hasLiveAssistant, isRunning, queuedCount, isQueuePaused]);
+  }, [history, pendingDraft, hasLiveAssistant, isRunning, queuedCount, isQueuePaused]);
   const [heightEstimates] = useState(() => stabilizeScroll ? estimateHistoryHeights(groups) : []);
   const initialSeq = initialMessageSeq ?? 0;
   const prependedGroups = useMemo(() => history.filter(group => {
@@ -528,7 +527,7 @@ export function Messages({ chat, listRef, onAtBottomChange, notify, onZoom, onOp
 
   function renderGroup(group: MessageGroup, turnIndex: number) {
     if (group.kind === 'activity') return <Activity messages={group.messages} results={results} onZoom={onZoom} expanded={expanded} onExpandedChange={changeExpanded} onOpenSession={onOpenSession} agentIds={agentIds} />;
-    if (group.kind === 'pending') return <article aria-label="Sending message" {...stylex.props(styles.message, styles.user)}>{chat.pendingAttachments.map(attachment => attachment.mime.startsWith('image/') ? <img key={attachment.id} src={attachment.url} alt={attachment.name} {...stylex.props(styles.image)} /> : <a key={attachment.id} href={attachment.url} target="_blank" rel="noopener noreferrer" {...stylex.props(styles.fileAttachment)}><FileText size={20} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>{attachment.name}</span></a>)}<div {...stylex.props(styles.userText)}>{pendingPrompt}</div></article>;
+    if (group.kind === 'pending') return <article aria-label="Sending message" {...stylex.props(styles.message, styles.user)}>{group.draft.attachments.map(attachment => attachment.mime.startsWith('image/') ? <img key={attachment.id} src={attachment.url} alt={attachment.name} {...stylex.props(styles.image)} /> : <a key={attachment.id} href={attachment.url} target="_blank" rel="noopener noreferrer" {...stylex.props(styles.fileAttachment)}><FileText size={20} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>{attachment.name}</span></a>)}<div {...stylex.props(styles.userText)}>{group.draft.prompt}</div></article>;
     if (group.kind === 'live' && liveAssistant) return <article data-message-id={liveAssistant.streamId} data-message-role="assistant" data-selectable={selectableId === liveAssistant.streamId} tabIndex={0} aria-haspopup="menu" aria-keyshortcuts="Shift+F10" aria-label="Response" aria-busy={!liveAssistant.done} data-streaming={!liveAssistant.done} {...stylex.props(styles.message)}><ResponseMarkdown text={formatCitations({ text: liveAssistant.text, sources, isStreaming: !liveAssistant.done })} sessionId={chat.sessionId} isStreaming={!liveAssistant.done} notify={notify} onZoom={onZoom} onAction={liveAssistant.done ? onDraftAction : undefined} /></article>;
     if (group.kind === 'working') return <div role="status" aria-label="Working" {...stylex.props(styles.working)}><motion.span {...stylex.props(styles.pulse)} animate={{ opacity: shouldReduceMotion ? 1 : [.4, 1, .4] }} transition={{ duration: 1.2, repeat: shouldReduceMotion ? 0 : Infinity }} />Working…</div>;
     if (group.kind === 'queue') {

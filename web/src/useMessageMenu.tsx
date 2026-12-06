@@ -1,3 +1,4 @@
+import { isRecord } from "./responses"
 import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, MouseEvent as ReactMouseEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
@@ -202,7 +203,7 @@ export function useMessageMenu({ textForMessage, notify, ...options }: MessageMe
     hideMenu();
     try {
       const response = await options.request('/api/native/sessions/' + encodeURIComponent(options.sessionId) + '/command', { method: 'POST', body: JSON.stringify(selected.nativeId ? { command: 'branch', messageId: selected.nativeId } : { command: 'branch', seq: selected.seq }) });
-      const value = await response.json() as unknown;
+      const value: unknown = await response.json();
       const sessionId = readSessionId(value);
       if (!sessionId) throw new Error();
       notify('Conversation branched.', 'success');
@@ -231,10 +232,10 @@ function selectedText(message: SelectedMessage) {
 }
 
 function readSessionId(value: unknown) {
-  if (typeof value !== 'object' || value === null) return;
-  const result = Reflect.get(value, 'result');
-  const session = typeof result === 'object' && result !== null ? Reflect.get(result, 'session') : undefined;
-  const candidates = [Reflect.get(value, 'sessionId'), Reflect.get(value, 'id'), typeof result === 'object' && result !== null ? Reflect.get(result, 'sessionId') ?? Reflect.get(result, 'id') : undefined, typeof session === 'object' && session !== null ? Reflect.get(session, 'id') : undefined];
+  if (!isRecord(value)) return;
+  const result = isRecord(value.result) ? value.result : undefined;
+  const session = isRecord(result?.session) ? result.session : undefined;
+  const candidates = [value.sessionId, value.id, result?.sessionId ?? result?.id, session?.id];
   return candidates.find((candidate): candidate is string => typeof candidate === 'string' && candidate.length > 0);
 }
 

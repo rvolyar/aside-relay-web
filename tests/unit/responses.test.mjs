@@ -7,6 +7,7 @@ import {
   parseModelConfig,
   parseModels,
   parseRunRequest,
+  parseSocketEvent,
   parseSessionsResponse,
   parseStartedRun,
   parseUploadAttachment,
@@ -52,15 +53,27 @@ test('message page offsets and next sequence values use non-negative safe intege
 
 test('run requests only accept known states and started runs require both identifiers', () => {
   assert.deepEqual(parseRunRequest({ status: 'pending' }), {
-    status: 'pending', sessionId: undefined, runId: undefined, message: undefined,
+    status: 'pending',
   })
   assert.deepEqual(parseRunRequest({ status: 'started', sessionId: 's1', runId: 'r1' }), {
-    status: 'started', sessionId: 's1', runId: 'r1', message: undefined,
+    status: 'started', sessionId: 's1', runId: 'r1',
   })
   assert.throws(() => parseRunRequest({ status: 'complete' }), invalidResponse)
   assert.throws(() => parseRunRequest({ status: 'started', sessionId: 's1' }), invalidResponse)
   assert.throws(() => parseStartedRun({ sessionId: 's1', runId: 'r1', running: 1 }), invalidResponse)
 })
+
+test('socket frames only decode the fields required for their event', () => {
+  const delta = { op: 'msg.delta', sessionId: 's1', runId: 'r1', streamId: 't1', revision: 0, text: '', done: false };
+  const parse = (frame) => parseSocketEvent(JSON.stringify(frame));
+  assert.equal(parse(delta).revision, 0);
+  assert.equal(parse({ ...delta, streamId: undefined }), undefined);
+  assert.equal(parse({ ...delta, revision: -1 }), undefined);
+  assert.equal(parse({ op: 'run.pending', requestId: 'r1' }), undefined);
+  assert.deepEqual(parse({ op: 'error', requestId: 'r1', message: 'Bad request' }), {
+    op: 'error', requestId: 'r1', message: 'Bad request',
+  });
+});
 
 test('upload responses reject invalid byte counts and field types', () => {
   const payload = { id: 'file-1', name: 'image.png', mime: 'image/png', bytes: 12, url: '/api/files/file-1' }

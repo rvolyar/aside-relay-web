@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { BROWSER_TAB_ID, BROWSER_TAB_TITLE, BROWSER_TAB_URL, expect, SESSION_A, suspensionKey, test, type MockAside } from '../fixture';
+import { BROWSER_TAB_TITLE, BROWSER_TAB_URL, expect, SESSION_A, suspensionKey, test, type MockAside } from '../fixture';
 
 const BASE = `/api/native/sessions/${SESSION_A}/command`;
 const HANDOFF_CALL = 'matrix-handoff';

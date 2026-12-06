@@ -1,3 +1,4 @@
+import type { SessionSettings } from "./types"
 import type { ReactNode, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
@@ -10,6 +11,12 @@ export const DEFAULT_RECENT_CHAT_LIMIT = 10;
 export const SESSION_MENU_LABEL = 'Session options';
 export const SESSION_MENU_TITLE = 'Session';
 export const SESSION_CHANGE_EVENT = 'aside:sessions-changed';
+
+export class SessionSettingsChanged extends Event {
+  constructor(readonly sessionId: string, readonly settings: SessionSettings) {
+    super(SESSION_CHANGE_EVENT);
+  }
+}
 export const RENAME_CONVERSATION_TITLE = 'Rename conversation';
 export const DELETE_CONVERSATION_TITLE = 'Delete conversation?';
 export const OPEN_DIALOG_SELECTOR = 'dialog[open], [data-app-dialog][data-open]';

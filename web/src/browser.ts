@@ -1,4 +1,5 @@
-import type { BrowserTab } from "./types"
+import { isRecord } from "./responses.ts"
+import type { BrowserTab, UseChat } from "./types"
 
 export const OPEN_IN_BROWSER_LABEL = "Open in your browser"
 
@@ -55,21 +56,41 @@ export function getHandoffTab(tabs: BrowserTab[], origin: string) {
 }
 
 export function isTabResponse(value: unknown): value is { tabs: BrowserTab[] } {
-  if (typeof value !== "object" || value === null) return false
-  const tabs = Reflect.get(value, "tabs")
-  return Array.isArray(tabs) && tabs.every((tab) => {
-    if (typeof tab !== "object" || tab === null) return false
-    const loaded = Reflect.get(tab, "loaded")
-    const favicon = Reflect.get(tab, "favicon")
-    const lastAccessed = Reflect.get(tab, "lastAccessed")
-    return typeof Reflect.get(tab, "targetId") === "string"
-      && typeof Reflect.get(tab, "url") === "string"
-      && typeof Reflect.get(tab, "title") === "string"
-      && typeof Reflect.get(tab, "active") === "boolean"
+  return isRecord(value) && Array.isArray(value.tabs) && value.tabs.every((tab: unknown) => {
+    if (!isRecord(tab)) return false
+    const { loaded, favicon, lastAccessed } = tab
+    return typeof tab.targetId === "string"
+      && typeof tab.url === "string"
+      && typeof tab.title === "string"
+      && typeof tab.active === "boolean"
       && (loaded === null || typeof loaded === "boolean")
       && (favicon == null || typeof favicon === "string")
       && (lastAccessed == null || typeof lastAccessed === "number" && Number.isFinite(lastAccessed))
   })
+}
+
+export function browserShotPath(targetId: string, sessionQuery: string) {
+  return `/api/tabs/${encodeURIComponent(targetId)}/shot?fresh=true${sessionQuery}`
+}
+
+export async function readBrowserShot(request: UseChat['request'], path: string, signal: AbortSignal, etag?: string) {
+  const headers = etag ? { 'If-None-Match': etag } : undefined
+  const response = await request(path, { cache: 'no-store', signal, headers })
+  if (response.status === 304 || signal.aborted) return
+  const blob = await response.blob()
+  if (signal.aborted) return
+  if (!blob.type.startsWith('image/')) throw new Error('The preview was not an image.')
+  const url = URL.createObjectURL(blob)
+  try {
+    const image = new Image()
+    image.src = url
+    await image.decode()
+    if (!signal.aborted) return { url, etag: response.headers.get('etag') }
+  } catch (error) {
+    URL.revokeObjectURL(url)
+    throw error
+  }
+  URL.revokeObjectURL(url)
 }
 
 export function getBrowserStreamUrl({ targetId, sessionId, isShowingAll = false, fps = 2 }: {
@@ -85,17 +106,13 @@ export function getBrowserStreamUrl({ targetId, sessionId, isShowingAll = false,
 }
 
 export function parseBrowserLibrary(value: unknown, kind: "history" | "bookmarks"): BrowserLibraryItem[] {
-  if (typeof value !== "object" || value === null || !Array.isArray(Reflect.get(value, "items"))) {
+  if (!isRecord(value) || !Array.isArray(value.items)) {
     throw new Error("Invalid browser library response.")
   }
-  return Reflect.get(value, "items").flatMap((item: unknown) => {
-    if (typeof item !== "object" || item === null) return []
-    const url = Reflect.get(item, "url")
+  return value.items.flatMap((item: unknown) => {
+    if (!isRecord(item)) return []
+    const { url, title, id, faviconUrl: favicon, visitCount } = item
     if (typeof url !== "string" || !getWebsiteUrl(url)) return []
-    const title = Reflect.get(item, "title")
-    const id = Reflect.get(item, "id")
-    const favicon = Reflect.get(item, "faviconUrl")
-    const visitCount = Reflect.get(item, "visitCount")
     return [{
       id: typeof id === "string" ? id : `${kind}:${url}`,
       title: typeof title === "string" && title.trim() ? title : new URL(url).hostname,

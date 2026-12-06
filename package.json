@@ -6,7 +6,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build && node scripts/compress-assets.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "npm run test:unit && npm run test:backend && npm run test:mutations && npm run build && npm run test:smoke && npm run test:e2e",
+    "test": "npm run lint && npm run test:unit && npm run test:backend && npm run test:mutations && npm run build && npm run test:smoke && npm run test:e2e",
     "test:unit": "node --test tests/unit/*.test.mjs",
     "test:backend": "node tests/run-backend.mjs",
     "test:mutations": "node tests/verify-mutations.mjs",
@@ -14,7 +14,9 @@
     "benchmark:mobile": "node --experimental-transform-types tests/performance/mobile.mjs",
     "test:e2e": "tsc -p tsconfig.tests.json && playwright test",
     "test:matrix": "tsc -p tsconfig.tests.json && node tests/matrix-check.mjs",
-    "test:repeat": "playwright test --repeat-each=3"
+    "test:repeat": "playwright test --repeat-each=3",
+    "lint": "oxlint --type-aware --quiet --max-warnings 34 --report-unused-disable-directives-severity error web/src",
+    "lint:complexity": "oxlint web/src"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -41,6 +43,8 @@
     "@vitejs/plugin-react": "^6.1.2",
     "babel-plugin-react-compiler": "^1.0.0",
     "jsdom": "^30.1.2",
+    "oxlint": "1.96.0",
+    "oxlint-tsgolint": "7.0.2009",
     "typescript": "^7.0.2",
     "vite": "^8.3.4",
     "vite-plugin-static-copy": "4.1.1"

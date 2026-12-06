@@ -121,12 +121,13 @@ export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onSta
     setCustomAnswers({});
     setCustomAnswer('');
     publishState(undefined);
-    if (!sessionId) return;
+    const selected = sessionId;
+    if (!selected) return;
     let isActive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let controller: AbortController | undefined;
 
-    async function refresh() {
+    const refresh = async () => {
       if (!isActive) return;
       if (document.visibilityState === 'hidden') {
         timer = setTimeout(refresh, IDLE_POLL_INTERVAL_MS);
@@ -139,8 +140,8 @@ export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onSta
       controller = new AbortController();
       const suspensionRevision = suspensionRevisionRef.current;
       try {
-        const response = await chat.request(`/api/native/sessions/${encodeURIComponent(sessionId!)}?brief=true`, { signal: controller.signal });
-        const next = parseWorkspaceState(await response.json(), sessionId!);
+        const response = await chat.request(`/api/native/sessions/${encodeURIComponent(selected)}?brief=true`, { signal: controller.signal });
+        const next = parseWorkspaceState(await response.json(), selected);
         if (!isActive) return;
         if (suspensionRevision !== suspensionRevisionRef.current) {
           timer = setTimeout(refresh, ACTIVE_POLL_INTERVAL_MS);
@@ -153,7 +154,7 @@ export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onSta
         if (!isActive || error instanceof DOMException && error.name === 'AbortError') return;
         timer = setTimeout(refresh, IDLE_POLL_INTERVAL_MS);
       }
-    }
+    };
 
     void refresh();
     return () => {

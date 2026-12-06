@@ -1,3 +1,4 @@
+import { isRecord } from "./responses.ts"
 import { THEME_PRESETS } from './theme-presets.ts';
 export { THEME_PRESETS } from './theme-presets.ts';
 export type Theme = 'light' | 'dark';
@@ -22,7 +23,7 @@ export function applyTheme(theme: Theme, appearance = loadAppearance()) {
   const root = document.documentElement;
   root.dataset.theme = theme;
   applyAppearance(theme, appearance);
-  const background = getComputedStyle(root).getPropertyValue('--canvas').trim();
+  const background = getComputedStyle(root).getPropertyValue('--canvas').trim() || (theme === 'dark' ? '#000000' : '#ffffff');
   root.style.backgroundColor = background;
   root.style.colorScheme = theme;
   document.body.style.backgroundColor = background;
@@ -71,10 +72,10 @@ export function resolveTheme(mode: ThemeMode): Theme {
 export function loadAppearance(): Appearance {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY) ?? '{}');
-    if (!value || typeof value !== 'object') return { ...DEFAULT_APPEARANCE };
-    const preset = (key: 'lightPreset' | 'darkPreset', scheme: Theme) => THEME_PRESETS.some(item => item.id === Reflect.get(value, key) && item.scheme === scheme) ? String(Reflect.get(value, key)) : 'relay';
-    const font = (key: 'uiFont' | 'contentFont' | 'codeFont', choices: readonly { id: string }[]) => choices.some(item => item.id === Reflect.get(value, key)) ? String(Reflect.get(value, key)) : DEFAULT_APPEARANCE[key];
-    const accent = Reflect.get(value, 'accent');
+    if (!isRecord(value)) return { ...DEFAULT_APPEARANCE };
+    const preset = (key: 'lightPreset' | 'darkPreset', scheme: Theme) => THEME_PRESETS.some(item => item.id === value[key] && item.scheme === scheme) ? String(value[key]) : 'relay';
+    const font = (key: 'uiFont' | 'contentFont' | 'codeFont', choices: readonly { id: string }[]) => choices.some(item => item.id === value[key]) ? String(value[key]) : DEFAULT_APPEARANCE[key];
+    const { accent } = value;
     return { lightPreset: preset('lightPreset', 'light'), darkPreset: preset('darkPreset', 'dark'), accent: typeof accent === 'string' && /^#[\da-f]{6}$/i.test(accent) ? accent : '', uiFont: font('uiFont', UI_FONTS), contentFont: font('contentFont', UI_FONTS), codeFont: font('codeFont', CODE_FONTS) };
   } catch { return { ...DEFAULT_APPEARANCE }; }
 }

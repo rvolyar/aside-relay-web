@@ -294,7 +294,9 @@ class ApiTests(support.IsolatedBackendTest):
             self.assertTrue(accepted)
             self.assertFalse(again)
             self.assertIs(first, repeated)
-            server._finish_run_request(request_id, 'started', session_id=support.SESSION_ID, run_id='run-1')
+            server._finish_run_request(request_id, {
+                "status": "started", "sessionId": support.SESSION_ID, "runId": "run-1",
+            })
             async with support.api_client() as client:
                 response = await client.get(f'/api/run-requests/{request_id}')
             self.assertEqual(response.status_code, 200)

@@ -41,15 +41,11 @@ type FormDialog = {
   onSubmit: (values: Record<string, string | boolean>) => Promise<unknown>;
 };
 
-type FormField = {
-  key: string;
-  label: string;
-  value?: string | boolean;
-  placeholder?: string;
-  kind?: 'text' | 'textarea' | 'password' | 'checkbox' | 'number' | 'select';
-  options?: { value: string; label: string }[];
-  required?: boolean;
-};
+type FormField = { key: string; label: string } & (
+  | { kind: 'checkbox'; value?: boolean }
+  | { kind: 'select'; value?: string; options: { value: string; label: string }[]; required?: boolean }
+  | { kind?: 'text' | 'textarea' | 'password' | 'number'; value?: string; placeholder?: string; required?: boolean }
+);
 
 const SECTION_META: { id: WorkspaceSection; title: string; description: string; icon: LucideIcon }[] = [
   { id: 'projects', title: 'Projects', description: 'Working folders and project instructions', icon: FolderKanban },
@@ -109,13 +105,14 @@ export function Workspace({ chat, notify, onClose, onOpenSession, onNewProjectCh
     const controller = new AbortController();
     setSectionError(undefined);
     const slug = section === 'contextAwareness' ? 'context-awareness' : section;
-    const load = async () => {
+    const load = async (): Promise<unknown> => {
       const response = await chat.request(`/api/native/workspace/${slug}`, { cache: 'no-store', signal: controller.signal });
-      const value = await response.json();
+      const value: unknown = await response.json();
       if (section !== 'contextAwareness') return value;
       const to = Date.now(); const from = to - 31 * 24 * 60 * 60 * 1000;
       const historyResponse = await chat.request(`/api/native/workspace/context-awareness/history?from=${from}&to=${to}`, { cache: 'no-store', signal: controller.signal });
-      return { ...object(value), history: await historyResponse.json() };
+      const history: unknown = await historyResponse.json();
+      return { ...object(value), history };
     };
     void load().then(value => {
       if (!controller.signal.aborted) setSectionData(current => ({ ...current, [section]: value }));
@@ -157,7 +154,7 @@ export function Workspace({ chat, notify, onClose, onOpenSession, onNewProjectCh
       return true;
     } catch (reason) {
       if (path === '/preferences') {
-        const preferences = await chat.request('/api/native/workspace/preferences', { cache: 'no-store' }).then(response => response.json()).catch(() => undefined);
+        const preferences: unknown = await chat.request('/api/native/workspace/preferences', { cache: 'no-store' }).then(response => response.json()).catch(() => undefined);
         const workspace = await refresh();
         const latestPreferences = preferences ?? workspace?.sections.preferences;
         if (latestPreferences !== undefined) setSectionData(current => ({ ...current, preferences: latestPreferences }));
@@ -529,7 +526,7 @@ function Routines({ value, isMutating, mutate, read, openForm }: SectionProps) {
   }
 }
 
-function Memories({ value, isMutating, mutate, read, openForm }: SectionProps) {
+function Memories({ value, mutate, read, openForm }: SectionProps) {
   const root = object(value);
   const items = itemArray(root.items ?? root.files ?? value);
   const preferences = object(root.preferences);
@@ -1390,6 +1387,30 @@ function readPreferenceFields(value: unknown) {
 
 type PreferenceFields = ReturnType<typeof readPreferenceFields>;
 
+type PreferenceKey<Value> = {
+  [Key in keyof PreferenceFields]: PreferenceFields[Key] extends Value ? Key : never;
+}[keyof PreferenceFields];
+
+const preferenceSelects = [
+  { key: 'defaultPermissionMode', label: 'Default permission',
+    options: [['default', 'Ask when needed'], ['full-access', 'Full access'], ['read-only', 'Read only']] },
+  { key: 'followUpBehavior', label: 'Follow-up behavior', options: [['queue', 'Queue'], ['steer', 'Steer']] },
+  { key: 'tabCleanupMinutes', label: 'Clean up agent tabs',
+    options: [['never', 'Never'], ['5', 'After 5 minutes'], ['10', 'After 10 minutes'], ['30', 'After 30 minutes'], ['60', 'After 1 hour']] },
+  { key: 'sidebarRecentChatLimit', label: 'Recent chats in sidebar', options: RECENT_CHAT_LIMIT_OPTIONS.map((limit): [string, string] => [limit, limit]) },
+  { key: 'sidepanelSessionOnTabChange', label: 'Sidebar when browser tab changes',
+    options: [['new-session', 'Start a new session'], ['keep-session', 'Keep current session']] },
+] satisfies { key: PreferenceKey<string>; label: string; options: [string, string][] }[];
+
+const preferenceToggles = [
+  { key: 'needsAttention', label: 'Needs-attention notifications' },
+  { key: 'taskCompletions', label: 'Task completion notifications' },
+  { key: 'routineCompletions', label: 'Routine completion notifications' },
+  { key: 'completionSound', label: 'Completion sound' },
+] satisfies { key: PreferenceKey<boolean>; label: string }[];
+
+const preferenceKeys = ['timezone', ...preferenceSelects.map(({ key }) => key), ...preferenceToggles.map(({ key }) => key)] as const;
+
 function Preferences({ value, isMutating, mutate }: Omit<SectionProps, 'openForm'>) {
   const incoming = useMemo(() => readPreferenceFields(value), [value]);
   const [{ saved, draft }, setForm] = useState(() => ({ saved: incoming, draft: incoming }));
@@ -1397,15 +1418,16 @@ function Preferences({ value, isMutating, mutate }: Omit<SectionProps, 'openForm
     setForm(current => {
       if (current.saved === incoming) return current;
       const editedFields = Object.fromEntries(
-        (Object.keys(current.draft) as (keyof PreferenceFields)[])
+        preferenceKeys
           .filter(key => current.draft[key] !== current.saved[key])
           .map(key => [key, current.draft[key]])
       );
       return { saved: incoming, draft: { ...incoming, ...editedFields } };
     });
   }, [incoming]);
-  const setDraft = (update: (current: PreferenceFields) => PreferenceFields) =>
-    setForm(current => ({ ...current, draft: update(current.draft) }));
+  function edit<Field extends keyof PreferenceFields>(key: Field, value: PreferenceFields[Field]) {
+    setForm(current => ({ ...current, draft: { ...current.draft, [key]: value } }));
+  }
   const previousPayload = preferencePayload(saved);
   const changes = Object.fromEntries(Object.entries(preferencePayload(draft)).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(previousPayload[key])));
   const hasChanges = Object.keys(changes).length > 0;
@@ -1417,87 +1439,24 @@ function Preferences({ value, isMutating, mutate }: Omit<SectionProps, 'openForm
         void savePreferences();
       }}
     >
-      <Field label="Default permission">
-        <select
-          value={draft.defaultPermissionMode}
-          {...stylex.props(ui.field)}
-          onChange={(event) => setDraft((current) => ({ ...current, defaultPermissionMode: event.target.value }))}
-        >
-          <option value="default">Ask when needed</option>
-          <option value="full-access">Full access</option>
-          <option value="read-only">Read only</option>
-        </select>
-      </Field>
-      <Field label="Follow-up behavior">
-        <select
-          value={draft.followUpBehavior}
-          {...stylex.props(ui.field)}
-          onChange={(event) => setDraft((current) => ({ ...current, followUpBehavior: event.target.value }))}
-        >
-          <option value="queue">Queue</option>
-          <option value="steer">Steer</option>
-        </select>
-      </Field>
-      <Field label="Clean up agent tabs">
-        <select
-          value={draft.tabCleanupMinutes}
-          {...stylex.props(ui.field)}
-          onChange={(event) => setDraft((current) => ({ ...current, tabCleanupMinutes: event.target.value }))}
-        >
-          <option value="never">Never</option>
-          <option value="5">After 5 minutes</option>
-          <option value="10">After 10 minutes</option>
-          <option value="30">After 30 minutes</option>
-          <option value="60">After 1 hour</option>
-        </select>
-      </Field>
-      <Field label="Recent chats in sidebar">
-        <select
-          value={draft.sidebarRecentChatLimit}
-          {...stylex.props(ui.field)}
-          onChange={(event) => setDraft((current) => ({ ...current, sidebarRecentChatLimit: event.target.value }))}
-        >
-          {RECENT_CHAT_LIMIT_OPTIONS.map(limit => <option key={limit} value={limit}>{limit}</option>)}
-        </select>
-      </Field>
-      <Field label="Sidebar when browser tab changes">
-        <select
-          value={draft.sidepanelSessionOnTabChange}
-          {...stylex.props(ui.field)}
-          onChange={(event) => setDraft((current) => ({ ...current, sidepanelSessionOnTabChange: event.target.value }))}
-        >
-          <option value="new-session">Start a new session</option>
-          <option value="keep-session">Keep current session</option>
-        </select>
-      </Field>
+      {preferenceSelects.map(({ key, label, options }) =>
+        <Field key={key} label={label}>
+          <select value={draft[key]} {...stylex.props(ui.field)} onChange={event => edit(key, event.currentTarget.value)}>
+            {options.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+          </select>
+        </Field>
+      )}
       <Field label="Timezone">
         <input
           value={draft.timezone}
           placeholder="Asia/Seoul"
           {...stylex.props(ui.field)}
-          onChange={(event) => setDraft((current) => ({ ...current, timezone: event.target.value }))}
+          onChange={event => edit('timezone', event.currentTarget.value)}
         />
       </Field>
-      <SwitchRow
-        label="Needs-attention notifications"
-        checked={draft.needsAttention}
-        onChange={(needsAttention) => setDraft((current) => ({ ...current, needsAttention }))}
-      />
-      <SwitchRow
-        label="Task completion notifications"
-        checked={draft.taskCompletions}
-        onChange={(taskCompletions) => setDraft((current) => ({ ...current, taskCompletions }))}
-      />
-      <SwitchRow
-        label="Routine completion notifications"
-        checked={draft.routineCompletions}
-        onChange={(routineCompletions) => setDraft((current) => ({ ...current, routineCompletions }))}
-      />
-      <SwitchRow
-        label="Completion sound"
-        checked={draft.completionSound}
-        onChange={(completionSound) => setDraft((current) => ({ ...current, completionSound }))}
-      />
+      {preferenceToggles.map(({ key, label }) =>
+        <SwitchRow key={key} label={label} checked={draft[key]} onChange={checked => edit(key, checked)} />
+      )}
       <Button type="submit" variant="primary" disabled={isMutating || !hasChanges}>
         <Save size={16} />
         {isMutating ? 'Saving…' : 'Save preferences'}
@@ -1578,9 +1537,9 @@ function FormControl({ field, value, onChange }: { field: FormField; value: stri
   /></Field>;
   if (field.kind === 'select') return <Field label={field.label}><select
     required={field.required} value={String(value ?? '')} {...stylex.props(ui.field)} onChange={event => onChange(event.target.value)}
-  >{field.options?.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Field>;
+  >{field.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Field>;
   return <Field label={field.label}><input
-    required={field.required} type={field.kind === 'password' ? 'password' : field.kind === 'number' ? 'number' : 'text'}
+    required={field.required} type={field.kind ?? 'text'}
     value={String(value ?? '')} placeholder={field.placeholder} autoComplete={field.kind === 'password' ? 'new-password' : 'off'}
     {...stylex.props(ui.field)} onChange={event => onChange(event.target.value)}
   /></Field>;
@@ -1590,7 +1549,7 @@ function EmptyState({ icon: Icon, title, detail, action }: { icon: LucideIcon; t
 
 function confirmForm(title: string, description: string, onSubmit: () => Promise<unknown>): FormDialog { return { title, description, submitLabel: 'Delete', danger: true, fields: [], onSubmit }; }
 function object(value: unknown): JsonObject { return isRecord(value) ? value : {}; }
-function itemArray(value: unknown): JsonObject[] { const source = Array.isArray(value) ? value : object(value).items; return Array.isArray(source) ? source.filter(isRecord) : []; }
+function itemArray(value: unknown): JsonObject[] { const source: unknown = Array.isArray(value) ? value : object(value).items; return Array.isArray(source) ? source.filter(isRecord) : []; }
 function toolArray(value: unknown): JsonObject[] { return Array.isArray(value) ? value.map(item => typeof item === 'string' ? { name: item } : object(item)).filter(item => Object.keys(item).length) : []; }
 function text(value: unknown) { return typeof value === 'string' || typeof value === 'number' ? String(value) : ''; }
 function bool(value: unknown) { return value === true; }
@@ -1607,7 +1566,7 @@ function errorStatus(value: unknown) {
 }
 function humanize(value: string) { return value.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, character => character.toUpperCase()); }
 function permissionPolicies(value: unknown) {
-  if (Array.isArray(value)) return Object.fromEntries(value.map(item => { const rule = object(item); return [text(rule.tool) || text(rule.name), text(rule.policy) || 'inherit']; }).filter(([name]) => name));
+  if (Array.isArray(value)) return Object.fromEntries(itemArray(value).map(rule => [text(rule.tool) || text(rule.name), text(rule.policy) || 'inherit'] as const).filter(([name]) => name));
   const rules = object(value); const policies: Record<string, string> = {};
   for (const policy of ['allow', 'ask', 'deny']) for (const item of itemArray(rules[policy])) { const tool = text(item.tool); if (tool) policies[tool] = policy; }
   return policies;

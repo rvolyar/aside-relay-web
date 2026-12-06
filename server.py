@@ -23,7 +23,7 @@ import secrets
 import subprocess
 import time
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal, NamedTuple, TypedDict
 from urllib.parse import urlsplit
 
 import httpx
@@ -455,13 +455,9 @@ async def favicon():
                         headers={"Cache-Control": "public, max-age=86400"})
 
 
-@app.get("/vendor/{name}")
-async def vendor(name: str):
-    """자체 호스팅 서드파티 자산(highlight.js). 런타임에 외부를 안 본다."""
-    p = WEB_DIR / "vendor" / name
-    if "/" in name or ".." in name or not p.exists():
-        raise HTTPException(404, "not found")
-    return FileResponse(p, media_type="image/svg+xml" if p.suffix == ".svg" else "application/javascript",
+@app.get("/vendor/mermaid.min.js")
+async def vendor_mermaid():
+    return FileResponse(WEB_DIR / "vendor" / "mermaid.min.js", media_type="application/javascript",
                         headers={"Cache-Control": "public, max-age=604800"})
 
 
@@ -640,12 +636,7 @@ def _with_attachments(payload: dict) -> str:
     return (uploads.prompt_prefix(clean) + prompt) if clean else prompt
 
 
-@app.post("/api/runs", dependencies=[Auth])
-async def api_run(payload: dict):
-    """새 실행. 절대 블로킹하지 않는다 — 세션 id 만 확정해서 즉시 반환."""
-    prompt = _with_attachments(payload)
-    if not prompt:
-        raise HTTPException(400, "prompt required")
+async def _launch_new_run(prompt: str, payload: dict) -> tuple[runner.Run, str]:
     try:
         run = await runner.start_run(
             prompt,
@@ -660,13 +651,36 @@ async def api_run(payload: dict):
         )
     except Exception as exc:
         log.exception("conversation start failed")
-        raise HTTPException(502, runner.safe_run_error(exc))
+        raise HTTPException(502, runner.safe_run_error(exc)) from exc
     if not run.session_id:
         raise HTTPException(502, runner.safe_run_error(run.error))
+    return run, run.session_id
+
+
+def _require_idle_run(session_id: str) -> None:
+    existing = runner.get_run(session_id)
+    if existing and existing.running:
+        raise HTTPException(409, runner.RUN_ALREADY_RUNNING_MESSAGE)
+
+
+def _track_started_run(run: runner.Run) -> None:
     hub.ensure_stream(run)
     asyncio.create_task(hub.watch_run(run))
-    return JSONResponse({"sessionId": run.session_id, "runId": run.stream_id,
+
+
+def _http_run_started(run: runner.Run, session_id: str) -> JSONResponse:
+    _track_started_run(run)
+    return JSONResponse({"sessionId": session_id, "runId": run.stream_id,
                          "running": run.running}, status_code=202)
+
+
+@app.post("/api/runs", dependencies=[Auth])
+async def api_run(payload: dict):
+    prompt = _with_attachments(payload)
+    if not prompt:
+        raise HTTPException(400, "prompt required")
+    run, session_id = await _launch_new_run(prompt, payload)
+    return _http_run_started(run, session_id)
 
 
 @app.post("/api/sessions/{session_id}/messages", dependencies=[Auth])
@@ -676,27 +690,18 @@ async def api_continue(session_id: str, payload: dict):
         raise HTTPException(400, "prompt required")
     if sessions.session_dir(session_id) is None:
         raise HTTPException(404, "unknown session")
-    existing = runner.get_run(session_id)
-    if existing and existing.running:
-        raise HTTPException(409, runner.RUN_ALREADY_RUNNING_MESSAGE)
-    # `aside session resume` takes no model/effort/speed options — the session
-    # keeps the settings it was created with.
+    _require_idle_run(session_id)
     try:
         run = await runner.continue_run(session_id, prompt)
-    except (FileNotFoundError, FileExistsError) as exc:
-        log.exception("conversation continue failed session=%s", session_id)
-        if str(exc) == runner.SESSION_NOT_FOUND_MESSAGE:
-            raise HTTPException(404, runner.SESSION_NOT_FOUND_MESSAGE)
-        if str(exc) == runner.RUN_ALREADY_RUNNING_MESSAGE:
-            raise HTTPException(409, runner.RUN_ALREADY_RUNNING_MESSAGE)
-        raise HTTPException(502, runner.safe_run_error(exc))
     except Exception as exc:
         log.exception("conversation continue failed session=%s", session_id)
-        raise HTTPException(502, runner.safe_run_error(exc))
-    hub.ensure_stream(run)
-    asyncio.create_task(hub.watch_run(run))
-    return JSONResponse({"sessionId": session_id, "runId": run.stream_id,
-                         "running": run.running}, status_code=202)
+        if isinstance(exc, (FileNotFoundError, FileExistsError)):
+            if str(exc) == runner.SESSION_NOT_FOUND_MESSAGE:
+                raise HTTPException(404, runner.SESSION_NOT_FOUND_MESSAGE) from exc
+            if str(exc) == runner.RUN_ALREADY_RUNNING_MESSAGE:
+                raise HTTPException(409, runner.RUN_ALREADY_RUNNING_MESSAGE) from exc
+        raise HTTPException(502, runner.safe_run_error(exc)) from exc
+    return _http_run_started(run, session_id)
 
 
 @app.post("/api/sessions/{session_id}/abort", dependencies=[Auth])
@@ -731,8 +736,7 @@ async def api_followup_resume(session_id: str):
     _require_session(session_id)
     if await sessions.session_status(session_id) == "interrupted" and await native_followups.list(session_id):
         run = await runner.resume_queue(session_id)
-        hub.ensure_stream(run)
-        asyncio.create_task(hub.watch_run(run))
+        _track_started_run(run)
         await hub.broadcast(session_id, {"op": "run.started", "sessionId": session_id, "runId": run.stream_id})
     return await followup_queue.resume(session_id)
 
@@ -790,10 +794,11 @@ async def api_followup_steer(session_id: str, item_id: str):
         raise HTTPException(409, "This queued message is already being sent")
 
 
-def _require_session(session_id: str) -> None:
+def _require_session(session_id: object) -> str:
     if (not isinstance(session_id, str) or not re.fullmatch(r"[A-Za-z0-9]{12,32}", session_id)
             or sessions.session_dir(session_id) is None):
         raise HTTPException(404, runner.SESSION_NOT_FOUND_MESSAGE)
+    return session_id
 
 
 def _followup_id(value: object) -> str:
@@ -1240,8 +1245,7 @@ async def _start_followup(session_id: str, item: dict, *, allow_paused: bool = F
             if str(exc) == runner.RUN_ALREADY_RUNNING_MESSAGE:
                 raise followups.RetryLater
             raise
-        hub.ensure_stream(run)
-        asyncio.create_task(hub.watch_run(run))
+        _track_started_run(run)
         await hub.broadcast(session_id, {
             "op": "run.started", "sessionId": session_id, "runId": run.stream_id,
         })
@@ -1319,68 +1323,73 @@ followup_queue = followups.FollowupQueue(
     native_followups,
 )
 
+class _RunPending(TypedDict):
+    status: Literal["pending"]
+
+
+class _RunStarted(TypedDict):
+    status: Literal["started"]
+    sessionId: str
+    runId: str
+
+
+class _RunRejected(TypedDict):
+    status: Literal["error"]
+    message: str
+
+
+type _RunReceipt = _RunPending | _RunStarted | _RunRejected
+
+
+class _RecordedRun(NamedTuple):
+    receipt: _RunReceipt
+    updated_at: float
+
+
 _RUN_REQUEST_TTL_SEC = 10 * 60
 _RUN_REQUEST_MAX = 256
-_run_requests: dict[str, dict] = {}
+_run_requests: dict[str, _RecordedRun] = {}
 
 
 def _prune_run_requests() -> None:
     cutoff = time.monotonic() - _RUN_REQUEST_TTL_SEC
-    expired = [request_id for request_id, item in _run_requests.items()
-               if item["status"] != "pending" and item["updatedAt"] < cutoff]
-    for request_id in expired:
-        _run_requests.pop(request_id, None)
+    for request_id, record in list(_run_requests.items()):
+        if record.receipt["status"] != "pending" and record.updated_at < cutoff:
+            del _run_requests[request_id]
 
 
-def _begin_run_request(request_id: str) -> tuple[dict | None, bool]:
+def _begin_run_request(request_id: str) -> tuple[_RunReceipt | None, bool]:
     _prune_run_requests()
     existing = _run_requests.get(request_id)
     if existing:
-        return existing, False
+        return existing.receipt, False
     if len(_run_requests) >= _RUN_REQUEST_MAX:
-        completed = sorted(
-            ((item["updatedAt"], rid) for rid, item in _run_requests.items()
-             if item["status"] != "pending"),
+        oldest = min(
+            ((record.updated_at, key) for key, record in _run_requests.items()
+             if record.receipt["status"] != "pending"),
+            default=None,
         )
-        while len(_run_requests) >= _RUN_REQUEST_MAX and completed:
-            _run_requests.pop(completed.pop(0)[1], None)
-    if len(_run_requests) >= _RUN_REQUEST_MAX:
-        return None, False
-    item = {"status": "pending", "updatedAt": time.monotonic()}
-    _run_requests[request_id] = item
-    return item, True
+        if oldest is None:
+            return None, False
+        del _run_requests[oldest[1]]
+    pending: _RunPending = {"status": "pending"}
+    _run_requests[request_id] = _RecordedRun(pending, time.monotonic())
+    return pending, True
 
 
-def _finish_run_request(request_id: str, status: str, *, session_id: str | None = None,
-                        run_id: str | None = None,
-                        message: str | None = None) -> None:
-    item = {"status": status, "updatedAt": time.monotonic()}
-    if session_id:
-        item["sessionId"] = session_id
-    if run_id:
-        item["runId"] = run_id
-    if message:
-        item["message"] = message
-    _run_requests[request_id] = item
+def _finish_run_request(request_id: str | None, receipt: _RunStarted | _RunRejected) -> None:
+    if request_id is not None:
+        _run_requests[request_id] = _RecordedRun(receipt, time.monotonic())
 
 
-def _public_run_request(item: dict) -> dict:
-    return {key: item[key] for key in ("status", "sessionId", "runId", "message") if key in item}
+async def _send_run_request(ws: WebSocket, request_id: str | None, receipt: _RunReceipt) -> None:
+    status = receipt["status"]
+    fields = {key: value for key, value in receipt.items() if key != "status"}
+    op = "error" if status == "error" else f"run.{status}"
+    await _send(ws, {"op": op, "requestId": request_id, **fields})
 
 
-async def _send_run_request(ws: WebSocket, request_id: str, item: dict) -> None:
-    status = item["status"]
-    if status == "started":
-        await _send(ws, {"op": "run.started", "requestId": request_id,
-                         "sessionId": item["sessionId"], "runId": item["runId"]})
-    elif status == "error":
-        await _send(ws, {"op": "error", "requestId": request_id,
-                         "message": item["message"]})
-    else:
-        await _send(ws, {"op": "run.pending", "requestId": request_id})
-
-
-async def _claim_run_request(ws: WebSocket, request_id) -> tuple[str | None, bool]:
+async def _claim_run_request(ws: WebSocket, request_id: object) -> tuple[str | None, bool]:
     if request_id is None:
         return None, True
     if not isinstance(request_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", request_id):
@@ -1404,7 +1413,7 @@ async def api_run_request(request_id: str):
     item = _run_requests.get(request_id)
     if not item:
         raise HTTPException(404, "Unknown or expired run request")
-    return _public_run_request(item)
+    return item.receipt
 
 
 @app.websocket("/ws")
@@ -1442,9 +1451,6 @@ async def ws_endpoint(ws: WebSocket):
                 await _handle_ws(ws, msg)
             except HTTPException as error:
                 request_id = msg.get("requestId")
-                pending = _run_requests.get(request_id) if isinstance(request_id, str) else None
-                if msg.get("op") in ("run", "continue") and pending and pending["status"] == "pending":
-                    _finish_run_request(request_id, "error", message=str(error.detail))
                 await _send(ws, {"op": "error", "requestId": request_id, "message": error.detail})
     except WebSocketDisconnect:
         pass
@@ -1484,8 +1490,7 @@ async def _handle_ws(ws: WebSocket, msg: dict) -> None:
         return
 
     if op == "sub":
-        sid = msg.get("sessionId")
-        _require_session(sid)
+        sid = _require_session(msg.get("sessionId"))
         from_seq, from_offset = msg.get("fromSeq", 0), msg.get("fromOffset", 0)
         if any(type(value) is not int or value < 0 for value in (from_seq, from_offset)):
             raise HTTPException(400, "Invalid subscription position")
@@ -1504,91 +1509,41 @@ async def _handle_ws(ws: WebSocket, msg: dict) -> None:
         hub.unsubscribe(ws, sid)
         return
 
-    if op == "run":
-        run_request_id, should_execute = await _claim_run_request(ws, rid)
+    if op in ("run", "continue"):
+        request_id, should_execute = await _claim_run_request(ws, rid)
         if not should_execute:
             return
-        prompt = _with_attachments(msg)
-        if not prompt:
-            message = "prompt required"
-            if run_request_id:
-                _finish_run_request(run_request_id, "error", message=message)
-            await _send(ws, {"op": "error", "requestId": rid, "message": message})
-            return
+        run = None
         try:
-            run = await runner.start_run(prompt, model=msg.get("model"),
-                                         effort=msg.get("effort"), speed=msg.get("speed"),
-                                         provider=msg.get("provider"),
-                                         permission=msg.get("permission"),
-                                         host=msg.get("host"),
-                                         incognito=msg.get("mode") == "incognito",
-                                         project_id=msg.get("projectId"))
-        except Exception as exc:
-            log.exception("websocket conversation start failed")
-            message = runner.safe_run_error(exc)
-            if run_request_id:
-                _finish_run_request(run_request_id, "error", message=message)
-            await _send(ws, {"op": "error", "requestId": rid, "message": message})
-            return
-        if not run.session_id:
-            message = runner.safe_run_error(run.error)
-            if run_request_id:
-                _finish_run_request(run_request_id, "error", message=message)
-            await _send(ws, {"op": "error", "requestId": rid,
-                             "message": message})
-            return
-        if run_request_id:
-            _finish_run_request(run_request_id, "started", session_id=run.session_id,
-                                run_id=run.stream_id)
-        await hub.subscribe(ws, run.session_id, 0, 0)
-        await _send(ws, {"op": "run.started", "requestId": rid,
-                         "sessionId": run.session_id, "runId": run.stream_id})
-        hub.ensure_stream(run)
-        asyncio.create_task(hub.watch_run(run))
-        return
-
-    if op == "continue":
-        run_request_id, should_execute = await _claim_run_request(ws, rid)
-        if not should_execute:
-            return
-        sid = msg.get("sessionId")
-        _require_session(sid)
-        prompt = _with_attachments(msg)
-        if not sid or not prompt:
-            message = "sessionId/prompt required"
-            if run_request_id:
-                _finish_run_request(run_request_id, "error", message=message)
-            await _send(ws, {"op": "error", "requestId": rid, "message": message})
-            return
-        existing = runner.get_run(sid)
-        if existing and existing.running:
-            message = runner.RUN_ALREADY_RUNNING_MESSAGE
-            if run_request_id:
-                _finish_run_request(run_request_id, "error", message=message)
-            await _send(ws, {"op": "error", "requestId": rid,
-                             "message": message})
-            return
-        # 데몬이 퍼지한 세션이면(재시작으로 잊음) 레지스트리 행을 재삽입해 되살린다.
-        try:
-            await asyncio.to_thread(daemondb.ensure_alive, sid)
-            messages, offset = await asyncio.to_thread(sessions.read_messages, sid)
-            next_seq = messages[-1]["seq"] + 1 if messages else 0
-            await hub.subscribe(ws, sid, next_seq, offset)
-            run = await runner.continue_run(sid, prompt)
-        except Exception as exc:
-            log.exception("websocket conversation continue failed session=%s", sid)
-            message = runner.safe_run_error(exc)
-            if run_request_id:
-                _finish_run_request(run_request_id, "error", message=message)
-            await _send(ws, {"op": "error", "requestId": rid, "message": message})
-            return
-        if run_request_id:
-            _finish_run_request(run_request_id, "started", session_id=sid,
-                                run_id=run.stream_id)
-        await _send(ws, {"op": "run.started", "requestId": rid,
-                         "sessionId": sid, "runId": run.stream_id})
-        hub.ensure_stream(run)
-        asyncio.create_task(hub.watch_run(run))
+            if op == "continue":
+                sid = _require_session(msg.get("sessionId"))
+                prompt = _with_attachments(msg)
+                if not prompt:
+                    raise HTTPException(400, "sessionId/prompt required")
+                _require_idle_run(sid)
+                await asyncio.to_thread(daemondb.ensure_alive, sid)
+                messages, offset = await asyncio.to_thread(sessions.read_messages, sid)
+                next_seq = messages[-1]["seq"] + 1 if messages else 0
+                await hub.subscribe(ws, sid, next_seq, offset)
+                run = await runner.continue_run(sid, prompt)
+            else:
+                prompt = _with_attachments(msg)
+                if not prompt:
+                    raise HTTPException(400, "prompt required")
+                run, sid = await _launch_new_run(prompt, msg)
+        except HTTPException as error:
+            receipt: _RunStarted | _RunRejected = {"status": "error", "message": str(error.detail)}
+        except Exception as error:
+            log.exception("websocket conversation launch failed")
+            receipt = {"status": "error", "message": runner.safe_run_error(error)}
+        else:
+            receipt = {"status": "started", "sessionId": sid, "runId": run.stream_id}
+        _finish_run_request(request_id, receipt)
+        if receipt["status"] == "started" and op == "run":
+            await hub.subscribe(ws, receipt["sessionId"], 0, 0)
+        await _send_run_request(ws, request_id, receipt)
+        if receipt["status"] == "started" and run is not None:
+            _track_started_run(run)
         return
 
     if op == "abort":

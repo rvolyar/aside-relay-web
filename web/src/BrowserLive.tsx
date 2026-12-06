@@ -1,8 +1,9 @@
+import { isRecord } from "./responses"
 import * as stylex from '@stylexjs/stylex';
 import { AppWindow, ChevronRight, ExternalLink, Maximize2, Minus, X } from 'lucide-react';
 import { AnimatePresence, motion, useDragControls, useMotionValue, useReducedMotion } from 'motion/react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { getWebsiteUrl, isTabResponse, OPEN_IN_BROWSER_LABEL } from './browser';
+import { browserShotPath, getWebsiteUrl, isTabResponse, OPEN_IN_BROWSER_LABEL, readBrowserShot } from './browser';
 import type { BrowserTab, UseChat } from './types';
 import { tokens } from './tokens.stylex';
 import { ICON_STROKE } from './ui';
@@ -105,33 +106,20 @@ export function BrowserLive({ sessionId, request, onOpen, isVisible, isBrowserOp
 
   const capture = useCallback(async (signal: AbortSignal) => {
     if (!targetId) return;
-    let nextUrl: string | undefined;
     try {
-      const path = `/api/tabs/${encodeURIComponent(targetId)}/shot?fresh=true${sessionQuery}`;
+      const path = browserShotPath(targetId, sessionQuery);
       const validator = validatorRef.current;
-      const headers = validator?.path === path ? { 'If-None-Match': validator.etag } : undefined;
-      const response = await request(path, { cache: 'no-store', signal, headers });
-      if (response.status === 304) return;
-      const blob = await response.blob();
-      if (signal.aborted) return;
-      if (!blob.type.startsWith('image/')) throw new Error('Invalid preview.');
-      nextUrl = URL.createObjectURL(blob);
-      const image = new Image();
-      image.src = nextUrl;
-      await image.decode();
-      if (signal.aborted) return;
-      const previousUrl = imageRef.current;
-      imageRef.current = nextUrl;
-      const etag = response.headers.get('etag');
-      validatorRef.current = etag ? { path, etag } : undefined;
-      setFrame({ targetId, url: nextUrl });
-      nextUrl = undefined;
-      if (previousUrl) URL.revokeObjectURL(previousUrl);
-    } catch {
-      return;
-    } finally {
-      if (nextUrl) URL.revokeObjectURL(nextUrl);
-    }
+      const next = await readBrowserShot(request, path, signal, validator?.path === path ? validator.etag : undefined);
+      if (!next) return;
+      if (signal.aborted) {
+        URL.revokeObjectURL(next.url);
+        return;
+      }
+      if (imageRef.current) URL.revokeObjectURL(imageRef.current);
+      imageRef.current = next.url;
+      validatorRef.current = next.etag ? { path, etag: next.etag } : undefined;
+      setFrame({ targetId, url: next.url });
+    } catch { /* Keep the last good frame through a transient failure. */ }
   }, [request, sessionQuery, targetId]);
   useEffect(() => {
     setFrame(undefined);
@@ -190,8 +178,8 @@ export function BrowserLive({ sessionId, request, onOpen, isVisible, isBrowserOp
   function loadPosition() {
     try {
       const value: unknown = JSON.parse(localStorage.getItem(POSITION_STORAGE_KEY) ?? 'null');
-      if (typeof value === 'object' && value !== null) {
-        const x = Reflect.get(value, 'x'); const y = Reflect.get(value, 'y');
+      if (isRecord(value)) {
+        const { x, y } = value;
         if (typeof x === 'number' && Number.isFinite(x) && x <= 0 && typeof y === 'number' && Number.isFinite(y) && y <= 0) return { x, y };
       }
     } catch { }

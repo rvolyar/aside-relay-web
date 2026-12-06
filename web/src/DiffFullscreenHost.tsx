@@ -1,3 +1,4 @@
+import { isRecord } from "./responses"
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { DIFF_FULLSCREEN_EVENT, type DiffFullscreenRequest } from './diff';
 
@@ -8,8 +9,11 @@ export function DiffFullscreenHost({ notify }: { notify: (text: string, kind?: '
   const [request, setRequest] = useState<DiffFullscreenRequest>();
   useEffect(() => {
     function open(event: Event) {
-      const detail = (event as CustomEvent<DiffFullscreenRequest>).detail;
-      if (typeof detail?.source === 'string') setRequest(detail);
+      if (!(event instanceof CustomEvent)) return;
+      const detail: unknown = event.detail;
+      if (isRecord(detail) && typeof detail.source === 'string' && typeof detail.assumeDiff === 'boolean') {
+        setRequest({ source: detail.source, assumeDiff: detail.assumeDiff });
+      }
     }
     window.addEventListener(DIFF_FULLSCREEN_EVENT, open);
     return () => window.removeEventListener(DIFF_FULLSCREEN_EVENT, open);

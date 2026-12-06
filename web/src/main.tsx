@@ -5,4 +5,6 @@ import './global.css';
 
 applyTheme(loadTheme());
 applyTextSize(loadTextSize());
-createRoot(document.getElementById('root')!).render(<App />);
+const root = document.getElementById('root');
+if (!root) throw new Error('Relay is missing its app root.');
+createRoot(root).render(<App />);

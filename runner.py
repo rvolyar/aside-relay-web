@@ -31,12 +31,14 @@ import struct
 import tempfile
 import termios
 import time
+from typing import Literal
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import config
 from daemon import ACCOUNT_ID, daemon, model_speed_fields, model_uses_fast_speed, repair_browser_binding
+from daemon import current_browser_binding as _current_browser_binding
 import sessions
 
 log = logging.getLogger("aside-relay.runner")
@@ -464,38 +466,6 @@ async def _native_permission(permission: str | None) -> str:
     return current
 
 
-async def _current_browser_binding() -> dict:
-    resolver = await daemon.call("cli.replStart", {"accountId": ACCOUNT_ID}, mutation=True)
-    resolver_id = resolver.get("id") if isinstance(resolver, dict) else None
-    if not isinstance(resolver_id, str):
-        raise ConnectionError("Aside browser binding is unavailable")
-    try:
-        value = await daemon.call("cli.replRun", {
-            "accountId": ACCOUNT_ID,
-            "id": resolver_id,
-            "code": "console.log(JSON.stringify(aside.sessions.current().id));",
-        }, mutation=True)
-        content = value.get("content") if isinstance(value, dict) else None
-        text = next((block.get("text") for block in content or []
-                     if isinstance(block, dict) and isinstance(block.get("text"), str)), None)
-        session_id = json.loads(text) if isinstance(text, str) else None
-        if not isinstance(session_id, str):
-            raise ConnectionError("Aside browser binding is unavailable")
-        current = await daemon.call("sessions.get", {
-            "accountId": ACCOUNT_ID,
-            "sessionId": session_id,
-        })
-        binding = current.get("browserBinding") if isinstance(current, dict) else None
-        if not isinstance(binding, dict):
-            raise ConnectionError("Aside browser binding is unavailable")
-        return binding
-    finally:
-        await daemon.call("cli.replClose", {
-            "accountId": ACCOUNT_ID,
-            "id": resolver_id,
-        }, mutation=True)
-
-
 async def _browser_binding_with_recovery() -> dict:
     try:
         return await _current_browser_binding()
@@ -705,19 +675,7 @@ async def abort(session_id: str) -> bool:
 
 
 async def stop_session(session_id: str) -> bool:
-    """`aside session stop` 로 데몬 쪽 에이전트를 멈춘다."""
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            config.ASIDE_BIN, "session", "stop", *_account_args(), session_id,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-        )
-        out, _ = await _communicate(proc, timeout=15)
-    except Exception:
-        log.warning("session stop failed session=%s", session_id, exc_info=True)
-        return False
-    text = _strip_ansi(out.decode("utf-8", "replace")).strip()
-    log.info("session stop session=%s rc=%s out=%s", session_id, proc.returncode, text[:120])
-    return proc.returncode == 0
+    return await _session_command("stop", session_id)
 
 
 async def delete_session(session_id: str) -> bool:
@@ -757,33 +715,25 @@ async def _communicate(proc: asyncio.subprocess.Process, *, timeout: float) -> t
         raise
 
 
-async def steer(session_id: str, prompt: str) -> bool:
-    """진행 중인 스텝을 끊고 새 지시를 넣는다 (`aside session steer`)."""
+async def _session_command(action: Literal["stop", "steer", "queue"], session_id: str,
+                           *arguments: str) -> bool:
     try:
         proc = await asyncio.create_subprocess_exec(
-            config.ASIDE_BIN, "session", "steer", *_account_args(), session_id, prompt,
+            config.ASIDE_BIN, "session", action, *_account_args(), session_id, *arguments,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
         )
         out, _ = await _communicate(proc, timeout=15)
     except Exception:
-        log.warning("session steer failed session=%s", session_id, exc_info=True)
+        log.warning("session %s failed session=%s", action, session_id, exc_info=True)
         return False
-    log.info("session steer session=%s rc=%s out=%s", session_id, proc.returncode,
+    log.info("session %s session=%s rc=%s out=%s", action, session_id, proc.returncode,
              _strip_ansi(out.decode("utf-8", "replace")).strip()[:120])
     return proc.returncode == 0
+
+
+async def steer(session_id: str, prompt: str) -> bool:
+    return await _session_command("steer", session_id, prompt)
 
 
 async def queue(session_id: str, prompt: str) -> bool:
-    """Add a prompt to Aside's native queuedMessages list."""
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            config.ASIDE_BIN, "session", "queue", *_account_args(), session_id, prompt,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-        )
-        out, _ = await _communicate(proc, timeout=15)
-    except Exception:
-        log.warning("session queue failed session=%s", session_id, exc_info=True)
-        return False
-    log.info("session queue session=%s rc=%s out=%s", session_id, proc.returncode,
-             _strip_ansi(out.decode("utf-8", "replace")).strip()[:120])
-    return proc.returncode == 0
+    return await _session_command("queue", session_id, prompt)

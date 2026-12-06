@@ -84,10 +84,11 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
   const draftKeyRef = useRef(draftKey);
   useLayoutEffect(() => { draftRef.current = draft; draftKeyRef.current = draftKey; revisionRef.current = revision; }, [draft, draftKey, revision]);
   useEffect(() => {
-    if (!chat.recoveredAttachments.length) return;
-    const restored = chat.recoveredAttachments.map(upload => ({ key: crypto.randomUUID(), preview: upload.mime.startsWith('image/') ? upload.url : undefined, name: upload.name, mime: upload.mime, upload }));
+    const attachments = chat.recoveredDraft?.attachments;
+    if (!attachments?.length) return;
+    const restored = attachments.map(upload => ({ key: crypto.randomUUID(), preview: upload.mime.startsWith('image/') ? upload.url : undefined, name: upload.name, mime: upload.mime, upload }));
     updateAttachments(draftKey, current => [...current, ...restored].slice(0, MAX_ATTACHMENTS));
-  }, [chat.recoveredAttachments]);
+  }, [chat.recoveredDraft]);
   useLayoutEffect(() => {
     if (input.current === document.activeElement) input.current?.blur();
   }, [draftKey, revision]);
@@ -336,7 +337,7 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
 
 function RecordingMeter({ startedAt, analyser }: { startedAt: number; analyser?: AnalyserNode }) {
   const [seconds, setSeconds] = useState(0);
-  const [levels, setLevels] = useState<number[]>(() => Array(METER_BARS).fill(.12));
+  const [levels, setLevels] = useState<number[]>(() => Array.from({ length: METER_BARS }, () => .12));
   useEffect(() => {
     const samples = analyser ? new Uint8Array(analyser.fftSize) : undefined;
     const timer = window.setInterval(() => {

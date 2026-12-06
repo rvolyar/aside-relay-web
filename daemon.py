@@ -131,19 +131,41 @@ class DaemonClient:
 daemon = DaemonClient()
 
 
+async def current_browser_binding() -> dict:
+    resolver = await daemon.call("cli.replStart", {"accountId": ACCOUNT_ID}, mutation=True)
+    resolver_id = resolver.get("id") if isinstance(resolver, dict) else None
+    if not isinstance(resolver_id, str):
+        raise ConnectionError("Aside browser binding is unavailable")
+    try:
+        value = await daemon.call("cli.replRun", {
+            "accountId": ACCOUNT_ID,
+            "id": resolver_id,
+            "code": "console.log(JSON.stringify(aside.sessions.current().id));",
+        }, mutation=True)
+        content = value.get("content") if isinstance(value, dict) else None
+        text = next((block.get("text") for block in content or []
+                     if isinstance(block, dict) and isinstance(block.get("text"), str)), None)
+        session_id = json.loads(text) if isinstance(text, str) else None
+        if not isinstance(session_id, str):
+            raise ConnectionError("Aside browser binding is unavailable")
+        current = await daemon.call("sessions.get", {
+            "accountId": ACCOUNT_ID,
+            "sessionId": session_id,
+        })
+        binding = current.get("browserBinding") if isinstance(current, dict) else None
+        if not isinstance(binding, dict):
+            raise ConnectionError("Aside browser binding is unavailable")
+        return binding
+    finally:
+        await daemon.call("cli.replClose", {
+            "accountId": ACCOUNT_ID,
+            "id": resolver_id,
+        }, mutation=True)
+
+
 async def repair_browser_binding(session_id: str):
     session = await daemon.call("sessions.get", {"accountId": ACCOUNT_ID, "sessionId": session_id})
-    binding = session.get("browserBinding")
-    if not binding:
-        resolver = await daemon.call("cli.replStart", {"accountId": ACCOUNT_ID}, mutation=True)
-        try:
-            value = await daemon.call("cli.replRun", {"accountId": ACCOUNT_ID, "id": resolver["id"],
-                "code": "console.log(JSON.stringify(aside.sessions.current().id));"}, mutation=True)
-            resolver_id = json.loads(next(block["text"] for block in value["content"] if block.get("type") == "text"))
-            current = await daemon.call("sessions.get", {"accountId": ACCOUNT_ID, "sessionId": resolver_id})
-            binding = current["browserBinding"]
-        finally:
-            await daemon.call("cli.replClose", {"accountId": ACCOUNT_ID, "id": resolver["id"]}, mutation=True)
+    binding = session.get("browserBinding") or await current_browser_binding()
     if binding.get("browserMode") != "default":
         return
     route = {key: binding[key] for key in ("profileId", "browserMode")}

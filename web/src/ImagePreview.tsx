@@ -85,7 +85,8 @@ export function ImagePreview({ src, title = 'Image', url, kind = 'image', onClos
           if (!pointersRef.current.every(point => point.isViewport)) return;
           const nextScale = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, gesture.distance ? gesture.scale * current.distance / gesture.distance : gesture.scale));
           const ratio = nextScale / gesture.scale;
-          const bounds = viewportRef.current!.getBoundingClientRect();
+          const bounds = viewportRef.current?.getBoundingClientRect();
+          if (!bounds) return;
           applyTransform(nextScale, current.x - bounds.left - bounds.width / 2 - (gesture.x - bounds.left - bounds.width / 2 - gesture.offsetX) * ratio, current.y - bounds.top - bounds.height / 2 - (gesture.y - bounds.top - bounds.height / 2 - gesture.offsetY) * ratio);
         }} onPointerUp={endGesture} onPointerCancel={endGesture} onLostPointerCapture={endGesture}
       >

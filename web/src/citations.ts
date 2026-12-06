@@ -17,7 +17,9 @@ export function formatCitations({ text, sources, isStreaming = false }: { text: 
   return replacements.reverse().reduce((value, replacement) => value.slice(0, replacement.start) + replacement.value + value.slice(replacement.end), text);
 
   function visit(node: Root | RootContent) {
-    if (node.type === 'html' && node.position) {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (node.type === 'html' && start !== undefined && end !== undefined) {
       const value = node.value.replace(citationTag, tag => {
         if (tag.startsWith('</')) return (stack.pop() ?? []).map(source => {
           let index = references.indexOf(source.id);
@@ -31,7 +33,7 @@ export function formatCitations({ text, sources, isStreaming = false }: { text: 
         stack.push(sources.filter(source => ids.has(source.id) && isWebSource(source.url)));
         return '';
       });
-      if (value !== node.value) replacements.push({ start: node.position.start.offset!, end: node.position.end.offset!, value });
+      if (value !== node.value) replacements.push({ start, end, value });
     } else if (hasPartialTag && node.type === 'text' && node.position?.end.offset === text.length && tailStart >= (node.position.start.offset ?? 0)) {
       replacements.push({ start: tailStart, end: text.length, value: '' });
     }

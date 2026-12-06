@@ -1,3 +1,4 @@
+import { isRecord } from "./responses"
 import * as stylex from "@stylexjs/stylex"
 import {
   ArrowLeft,
@@ -22,7 +23,7 @@ import { tokens } from "./tokens.stylex"
 import { focusDialogSurface, styles as ui } from "./ui"
 import { useAutoRefresh } from "./useAutoRefresh"
 import type { BrowserTab, UseChat } from "./types"
-import { getBrowserStreamUrl, getHandoffTab, getWebsiteUrl, isTabResponse, OPEN_IN_BROWSER_LABEL, parseBrowserLibrary, type BrowserControl, type BrowserHandoff, type BrowserLibraryItem } from "./browser"
+import { browserShotPath, getBrowserStreamUrl, getHandoffTab, getWebsiteUrl, isTabResponse, OPEN_IN_BROWSER_LABEL, parseBrowserLibrary, readBrowserShot, type BrowserControl, type BrowserHandoff, type BrowserLibraryItem } from "./browser"
 import { ImagePreview } from "./ImagePreview"
 import { useBrowserInput } from "./useBrowserInput"
 import { Button } from "./Button"
@@ -80,7 +81,7 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
   const [libraryItems, setLibraryItems] = useState<BrowserLibraryItem[]>([])
   const [libraryError, setLibraryError] = useState<string>()
   const [isLoadingLibrary, setLoadingLibrary] = useState(false)
-  const [busyAction, setBusyAction] = useState<string>()
+  const [busyAction, setBusyAction] = useState<BrowserControl["action"] | "focus" | "open">()
   const [isConfirmingClose, setIsConfirmingClose] = useState(false)
   const listGenerationRef = useRef(0)
   const captureGenerationRef = useRef(0)
@@ -90,14 +91,11 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
   const controlTailRef = useRef<Promise<boolean | void>>(Promise.resolve())
   const backButtonRef = useRef<HTMLButtonElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
-  const closeButtonRef = useRef<HTMLButtonElement>(null)
   const cancelCloseRef = useRef<HTMLButtonElement>(null)
-  const wasClosingRef = useRef(false)
   const selectedTargetRef = useRef<string | undefined>(undefined)
   const selectedTabId = selectedTab?.targetId
   const websiteUrl = selectedTab && getWebsiteUrl(selectedTab.url)
   const previewSource = previewFrame?.targetId === selectedTabId ? previewFrame?.url : undefined
-  const isClosingTab = busyAction === "close"
   const isSelectedTabAsleep = selectedTab?.loaded === false
   const isSelectedTabMissing = !!selectedTabId && !tabs.some((tab) => tab.targetId === selectedTabId)
   const canControl = isBrowserAvailable && !isHandingBack && !!selectedTabId && !isSelectedTabAsleep && !isSelectedTabMissing
@@ -118,11 +116,6 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
       selectedTargetRef.current = undefined
     }
   }, [selectedTab?.targetId])
-
-  useLayoutEffect(() => {
-    if (wasClosingRef.current && !isClosingTab) closeButtonRef.current?.focus({ preventScroll: true })
-    wasClosingRef.current = isClosingTab
-  }, [isClosingTab])
 
   const loadTabs = useCallback(async (signal?: AbortSignal) => {
     const generation = ++listGenerationRef.current
@@ -167,31 +160,21 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
     if (!selectedTabId || isSelectedTabAsleep || isSelectedTabMissing) return
     const generation = ++captureGenerationRef.current
     if (!previewUrlRef.current) setPreviewStatus("loading")
-    let nextUrl: string | undefined
     try {
-      const response = await request(
-        `/api/tabs/${encodeURIComponent(selectedTabId)}/shot?fresh=true${sessionQuery}`,
-        { cache: "no-store", signal },
-      )
-      const blob = await response.blob()
-      if (!blob.type.startsWith("image/")) throw new Error("The preview was not an image.")
-      nextUrl = URL.createObjectURL(blob)
-      const image = new Image()
-      image.src = nextUrl
-      await image.decode()
-      if (signal.aborted || generation !== captureGenerationRef.current) return
-      const previousUrl = previewUrlRef.current
-      previewUrlRef.current = nextUrl
-      setPreviewFrame({ targetId: selectedTabId, url: nextUrl })
-      nextUrl = undefined
+      const next = await readBrowserShot(request, browserShotPath(selectedTabId, sessionQuery), signal)
+      if (!next) return
+      if (signal.aborted || generation !== captureGenerationRef.current) {
+        URL.revokeObjectURL(next.url)
+        return
+      }
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
+      previewUrlRef.current = next.url
+      setPreviewFrame({ targetId: selectedTabId, url: next.url })
       setPreviewStatus("ready")
-      if (previousUrl) URL.revokeObjectURL(previousUrl)
     } catch (error) {
       if (signal.aborted || generation !== captureGenerationRef.current) return
       const status = getErrorStatus(error)
       setPreviewStatus(status === 409 ? "asleep" : status === 404 ? "missing" : "error")
-    } finally {
-      if (nextUrl) URL.revokeObjectURL(nextUrl)
     }
   }, [request, selectedTabId, isSelectedTabAsleep, isSelectedTabMissing, sessionQuery])
 
@@ -209,7 +192,7 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
     return () => { captureGenerationRef.current += 1 }
   }, [selectedTabId])
 
-  useAutoRefresh(capturePreview, PREVIEW_REFRESH_INTERVAL_MS, canControl && !isClosingTab)
+  useAutoRefresh(capturePreview, PREVIEW_REFRESH_INTERVAL_MS, canControl)
 
   useEffect(() => {
     return () => {
@@ -307,9 +290,8 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
         )
         const value: unknown = await response.json()
         if (controller.signal.aborted) return false
-        if (typeof value !== "object" || value === null) throw new Error("Invalid browser response.")
-        const nextUrl = Reflect.get(value, "url")
-        const nextTitle = Reflect.get(value, "title")
+        if (!isRecord(value)) throw new Error("Invalid browser response.")
+        const { url: nextUrl, title: nextTitle } = value
         if (typeof nextUrl === "string") setAddress(nextUrl)
         setSelectedTab(current => current?.targetId === selectedTabId ? {
           ...current,
@@ -496,7 +478,7 @@ export function BrowserPanel({ request, notify, onStart, onClose, sessionId, ini
               </Button>
             </div>
             <div {...stylex.props(styles.confirmRow)}>
-              <Button ref={closeButtonRef} disabled={!!busyAction} aria-haspopup="dialog" onClick={() => setIsConfirmingClose(true)}><Trash2 size={18} strokeWidth={ICON_STROKE} />Close tab</Button>
+              <Button disabled={!!busyAction} aria-haspopup="dialog" onClick={() => setIsConfirmingClose(true)}><Trash2 size={18} strokeWidth={ICON_STROKE} />Close tab</Button>
             </div>
           </details></>}
         </div>
@@ -587,7 +569,7 @@ function TabThumbnail({ tab, request, sessionQuery }: { tab: BrowserTab; request
 
   const capture = useCallback(async (signal: AbortSignal) => {
     try {
-      const response = await request(`/api/tabs/${encodeURIComponent(tab.targetId)}/shot?fresh=true${sessionQuery}`, { cache: "no-store", signal })
+      const response = await request(browserShotPath(tab.targetId, sessionQuery), { cache: "no-store", signal })
       const blob = await response.blob()
       if (signal.aborted || !blob.type.startsWith("image/")) return
       const previousUrl = objectUrlRef.current
@@ -647,7 +629,7 @@ function EmptyState({ title, detail }: { title: string; detail: string }) {
 
 function getErrorStatus(error: unknown) {
   if (typeof error !== "object" || error === null) return undefined
-  const status = Reflect.get(error, "status")
+  const status = "status" in error ? error.status : undefined
   return typeof status === "number" ? status : undefined
 }
 

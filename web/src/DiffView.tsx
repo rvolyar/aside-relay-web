@@ -1,3 +1,4 @@
+import { isRecord } from "./responses"
 import { createElement, Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEventHandler, type ReactNode } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import { common, createLowlight } from 'lowlight';
@@ -16,8 +17,11 @@ type Prefs = { view: 'split' | 'unified'; wrap: boolean };
 type Notify = (text: string, kind?: 'success' | 'error') => void;
 
 function loadPrefs(): Prefs {
-  try { const value = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}'); return { view: value.view === 'unified' ? 'unified' : 'split', wrap: value.wrap !== false }; }
-  catch { return { view: 'split', wrap: true }; }
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}');
+    if (isRecord(value)) return { view: value.view === 'unified' ? 'unified' : 'split', wrap: value.wrap !== false };
+  } catch { /* storage or JSON unavailable */ }
+  return { view: 'split', wrap: true };
 }
 
 function savePrefs(prefs: Prefs) { try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* storage unavailable */ } }
@@ -106,7 +110,7 @@ export function DiffFullscreen({ source, assumeDiff, notify, onClose }: DiffFull
   </div></Sheet>;
 }
 
-function displayName(file: DiffFile) { return file.path ? file.path.split('/').at(-1)! : 'Snippet'; }
+function displayName(file: DiffFile) { return file.path.slice(file.path.lastIndexOf('/') + 1) || 'Snippet'; }
 
 function FileCard({ id, file, view, wrap, isOpen, onToggle, notify }: { id?: string; file: DiffFile; view: 'split' | 'unified'; wrap: boolean; isOpen: boolean; onToggle: () => void; notify?: Notify }) {
   const lines = fileLines(file);

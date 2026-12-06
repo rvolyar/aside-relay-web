@@ -56,7 +56,14 @@ export function parseDiff(text: string, { assumeDiff = false }: { assumeDiff?: b
   const closeFile = (end: number) => {
     if (!file) return;
     file.raw = lines.slice(fileStart, end).join('\n');
-    while (file.hunks.length && file.hunks.at(-1)!.lines.length && file.hunks.at(-1)!.lines.at(-1)!.kind === 'context' && file.hunks.at(-1)!.lines.at(-1)!.text === '' && !isNumbered(file.hunks.at(-1)!)) file.hunks.at(-1)!.lines.pop();
+    const lastHunk = file.hunks.at(-1);
+    if (lastHunk && !isNumbered(lastHunk)) {
+      let last = lastHunk.lines.at(-1);
+      while (last?.kind === 'context' && last.text === '') {
+        lastHunk.lines.pop();
+        last = lastHunk.lines.at(-1);
+      }
+    }
     segments.push({ kind: 'file', file });
     file = undefined; hunk = undefined; oldLeft = newLeft = 0; sawOldHeader = false; fromGitHeader = false;
   };
@@ -65,6 +72,7 @@ export function parseDiff(text: string, { assumeDiff = false }: { assumeDiff?: b
     flushText();
     file = { path: '', status: 'modified', additions: 0, deletions: 0, hunks: [], raw: '', ...init };
     fileStart = index;
+    return file;
   };
   const isNumbered = (value: DiffHunk) => value.oldStart !== undefined;
   const push = (kind: DiffLineKind, value: string) => {
@@ -119,10 +127,8 @@ export function parseDiff(text: string, { assumeDiff = false }: { assumeDiff?: b
       const loose = /^(\S+?)(?:\s+\(([^)]*)\))?$/.exec(rest.trim());
       const isHeader = strict || (!!loose && PATHLIKE.test(loose[1]));
       if (isHeader) {
-        const belongsToCurrent = !!file && !sawOldHeader && file.hunks.length === 0;
+        const current = file && !sawOldHeader && !file.hunks.length ? file : openFile(index, {});
         const oldPath = strict ? cleanPath(rest) : cleanPath(loose?.[1]);
-        if (!belongsToCurrent) openFile(index, {});
-        const current = file!;
         sawOldHeader = true;
         if (strict) {
           const newPath = cleanPath(next.slice(4));
@@ -146,8 +152,8 @@ export function parseDiff(text: string, { assumeDiff = false }: { assumeDiff?: b
     if (file) {
       const numbered = line.match(HUNK);
       if (numbered) {
-        hunk = { header: line, section: numbered[5] ?? '', oldStart: Number(numbered[1]), newStart: Number(numbered[3]), lines: [] };
-        oldNo = hunk.oldStart!; newNo = hunk.newStart!;
+        oldNo = Number(numbered[1]); newNo = Number(numbered[3]);
+        hunk = { header: line, section: numbered[5] ?? '', oldStart: oldNo, newStart: newNo, lines: [] };
         oldLeft = numbered[2] === undefined ? 1 : Number(numbered[2]);
         newLeft = numbered[4] === undefined ? 1 : Number(numbered[4]);
         file.hunks.push(hunk);

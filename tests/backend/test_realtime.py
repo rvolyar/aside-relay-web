@@ -129,7 +129,7 @@ class RealtimeWebSocketTests(support.IsolatedBackendTest):
         socket = FakeSocket()
         run = SimpleNamespace(session_id=SESSION_ID, stream_id="run-1", error=None)
         subscribe = AsyncMock()
-        with patch("server._require_session"), patch("server.daemondb.ensure_alive"), \
+        with patch("server._require_session", return_value=SESSION_ID), patch("server.daemondb.ensure_alive"), \
                 patch("server.runner.get_run", return_value=None), \
                 patch("server.runner.continue_run", new=AsyncMock(return_value=run)), \
                 patch("server.sessions.read_messages", return_value=([{"seq": 2}, {"seq": 9}], 12)), \
