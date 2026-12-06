@@ -7,6 +7,7 @@ import { Activity, Check, CheckCircle2, Circle, CircleDot, Files, ListTodo, Load
 import type { UseChat } from './types';
 import { Button } from './Button';
 import { Dialog, DialogActions, DialogDescription } from './Dialog';
+import { STALE_SUSPENSION_MESSAGE } from './errors';
 import { HapticPress } from './haptics';
 import { isRecord } from './responses';
 import { SubagentIcon, subagentColors, type SubagentColor } from './SubagentIcon';
@@ -204,15 +205,21 @@ export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onSta
       await chat.request(`/api/native/sessions/${encodeURIComponent(commandSessionId)}/command`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...body, suspensionKey: state.suspension.key }),
       });
       if (!isCurrentCommand()) return;
       setState(resolvedState);
       publishState(resolvedState);
       notify(successMessage, 'success');
-    } catch {
+    } catch (error) {
       if (!isCurrentCommand()) return;
-      notify('Could not send the response. Try again.', 'error');
+      if (error instanceof Error && error.message === STALE_SUSPENSION_MESSAGE) {
+        setState(resolvedState);
+        publishState(resolvedState);
+        notify(STALE_SUSPENSION_MESSAGE, 'error');
+      } else {
+        notify('Could not send the response. Try again.', 'error');
+      }
     } finally {
       if (isCurrentCommand()) {
         resolvingRevisionRef.current = undefined;
@@ -348,7 +355,11 @@ function parseWorkspaceState(value: unknown, sessionId: string): SessionWorkspac
   const toolState = isRecord(session.toolState) ? session.toolState : undefined;
   const computerUse = isRecord(toolState?.computerUse) ? toolState.computerUse : undefined;
   const nativeToolCallId = isRecord(computerUse?.nonReplayable) ? getText(computerUse.nonReplayable.toolCallId) : undefined;
-  const suspension = parseSuspension(isRecord(value.suspension) ? value.suspension : isRecord(session.suspension) ? session.suspension : undefined, nativeToolCallId);
+  const suspension = parseSuspension(
+    isRecord(value.suspension) ? value.suspension : isRecord(session.suspension) ? session.suspension : undefined,
+    getText(value.suspensionKey) ?? '',
+    nativeToolCallId,
+  );
   const children = Array.isArray(value.children) ? value.children : [];
   const subagents = Array.isArray(value.subagents) ? value.subagents : [];
   return {
@@ -374,7 +385,7 @@ function parseBrowserHandoff(value: unknown): BrowserHandoff | undefined {
   return { toolCallId: value.toolCallId, origin, host, reason: getText(value.reason)?.slice(0, 300) };
 }
 
-function parseSuspension(value: Record<string, unknown> | undefined, nativeToolCallId?: string): WorkspaceSuspension | undefined {
+function parseSuspension(value: Record<string, unknown> | undefined, key: string, nativeToolCallId?: string): WorkspaceSuspension | undefined {
   if (!value || typeof value.kind !== 'string') return;
   const kind = value.kind === 'action-confirmation' || value.kind === 'ask-user-question' ? value.kind : value.kind === 'approval' || value.kind === 'permission-approval' ? 'approval' : undefined;
   if (!kind) return;
@@ -385,12 +396,12 @@ function parseSuspension(value: Record<string, unknown> | undefined, nativeToolC
   const questions = rawQuestions.flatMap(parseQuestion);
   return {
     kind,
-    key: getText(value.id, value.requestId, value.toolCallId, value.tool_call_id) ?? '',
+    key,
     title: getText(value.title, request?.title) ?? (kind === 'ask-user-question' ? `${APP_NAME} needs your answer` : kind === 'approval' ? 'Approval needed' : 'Confirmation needed'),
     message: getText(value.message, request?.message, request?.description) ?? (kind === 'approval' ? describeApproval(scope) : undefined),
     questions,
     canAlwaysAllow: !(typeof source?.taskId === 'string' && source.taskId.length > 0),
-    requiresHost: !!getText(value.requestId) || (!!nativeToolCallId && nativeToolCallId === value.toolCallId) || (kind === 'approval' && scope?.type === 'computer'),
+    requiresHost: !key || !!getText(value.requestId) || (!!nativeToolCallId && nativeToolCallId === value.toolCallId) || (kind === 'approval' && scope?.type === 'computer'),
   };
 }
 

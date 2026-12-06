@@ -1,4 +1,4 @@
-import { BROWSER_TAB_ID, BROWSER_TAB_TITLE, test, expect, SESSION_A } from './fixture';
+import { BROWSER_TAB_ID, BROWSER_TAB_TITLE, test, expect, SESSION_A, suspensionKey } from './fixture';
 
 test('takeover opens the handoff tab and hands it back only on request', async ({ page, mockAside }) => {
   const toolCallId = 'native-handoff-1';
@@ -69,7 +69,7 @@ test('an unavailable handoff never opens another tab and can be dismissed', asyn
   ]);
 });
 
-test('subagent approval omits always-allow and resolves optimistically', async ({ page, mockAside }) => {
+test('subagent approval omits always-allow and closes after the response succeeds', async ({ page, mockAside }) => {
   mockAside.workspace = {
     status: 'suspended', summary: 'Waiting for permission.', agents: [], todos: [], outputs: [],
     suspension: { kind: 'permission-approval', toolCallId: 'tool-approval-1', title: 'Approval needed', request: { message: 'Allow browser access?', source: { taskId: 'subagent-task-1' } } },
@@ -116,13 +116,14 @@ test('an ordinary browser approval can still be denied once', async ({ page, moc
     status: 'suspended', summary: 'Waiting for permission.', agents: [], todos: [], outputs: [],
     suspension: { kind: 'approval', toolCallId: 'tool-browser-1', request: { scope: { type: 'browser', action: 'read' } } },
   };
+  const key = suspensionKey(mockAside.workspace.suspension);
   await page.goto(`/c/${SESSION_A}`);
   await page.getByRole('button', { name: 'Approval needed Respond' }).click();
   const dialog = page.getByRole('dialog', { name: 'Approval needed' });
   await dialog.getByRole('button', { name: 'Deny', exact: true }).click();
   await expect(dialog).toBeHidden();
   expect(mockAside.calls.filter(call => call.path.endsWith('/command')).map(call => call.body)).toEqual([
-    { command: 'resolve-suspension', response: { verdict: 'deny', always: false } },
+    { command: 'resolve-suspension', suspensionKey: key, response: { verdict: 'deny', always: false } },
   ]);
 });
 

@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { BROWSER_TAB_ID, BROWSER_TAB_TITLE, BROWSER_TAB_URL, expect, SESSION_A, test, type MockAside } from '../fixture';
+import { BROWSER_TAB_ID, BROWSER_TAB_TITLE, BROWSER_TAB_URL, expect, SESSION_A, suspensionKey, test, type MockAside } from '../fixture';
 
 const BASE = `/api/native/sessions/${SESSION_A}/command`;
 const HANDOFF_CALL = 'matrix-handoff';
@@ -51,6 +51,7 @@ for (const scopeSpec of approvalScopes) {
     test(caseId() + ' Approval ' + scopeSpec.message + ' · ' + choice.button + (choice.always ? ' remembered' : ' once'), async ({ page, mockAside, isMobile }) => {
       const { message, ...scope } = scopeSpec;
       suspend(mockAside, { kind: 'approval', request: { scope } });
+      const key = suspensionKey(mockAside.workspace.suspension);
       const prompt = await openPrompt(page);
       await expect(prompt.getByText(message, { exact: true })).toBeVisible();
       const remember = prompt.getByRole('checkbox', { name: 'Remember this decision for this permission' });
@@ -59,7 +60,7 @@ for (const scopeSpec of approvalScopes) {
       expect(commandBodies(mockAside)).toHaveLength(0);
       await sendDecision(prompt, choice.button, isMobile);
       await expect(prompt).toBeHidden();
-      expect(commandBodies(mockAside)).toEqual([{ command: 'resolve-suspension', response: {
+      expect(commandBodies(mockAside)).toEqual([{ command: 'resolve-suspension', suspensionKey: key, response: {
         verdict: choice.button.toLowerCase(), always: choice.always,
       } }]);
       await expect(page).toHaveURL(`/c/${SESSION_A}`);
@@ -115,6 +116,7 @@ for (const mode of askVariants) {
     const questions = mode === 'two questions' ? [question, additionalQuestion] : [question];
     const field = (prompt: Locator) => prompt.getByLabel('Custom answer', { exact: true }).first();
     suspend(mockAside, { kind: 'ask-user-question', request: { questions, message: 'Choose test data.' } });
+    const key = suspensionKey(mockAside.workspace.suspension);
     if (mode === 'retain answer after failed submit') {
       let attempt = 0;
       await page.route('**' + BASE, route => {
@@ -136,7 +138,7 @@ for (const mode of askVariants) {
     if (mode === 'cancel question') {
       await button(prompt, 'Cancel').click();
       await expect(prompt).toBeHidden();
-      expect(commandBodies(mockAside)).toEqual([{ command: 'cancel-question' }]);
+      expect(commandBodies(mockAside)).toEqual([{ command: 'cancel-question', suspensionKey: key }]);
       return;
     }
     if (mode === 'whitespace is not a custom answer') {
@@ -171,7 +173,7 @@ for (const mode of askVariants) {
       await choose('Beta sample');
       await choose('Full');
     }
-    const outgoing = { command: 'resolve-suspension', response: { answers: [
+    const outgoing = { command: 'resolve-suspension', suspensionKey: key, response: { answers: [
       { header: 'Choice', answer: expected },
       ...(mode === 'two questions' ? [{ header: 'Scope', answer: 'Full' }] : []),
     ] } };
@@ -191,6 +193,7 @@ for (const mode of ['confirm', 'cancel', 'trim instructions', 'whitespace is can
   test(caseId() + ' Action confirmation · ' + mode, async ({ page, mockAside, isMobile }) => {
     mockAside.allowConsoleError(/503/);
     suspend(mockAside, { kind: 'action-confirmation', message: 'Continue with the synthetic task?' });
+    const key = suspensionKey(mockAside.workspace.suspension);
     const sent: unknown[] = [];
     if (mode === 'failed custom response retains text') {
       await page.route('**' + BASE, route => {
@@ -213,7 +216,7 @@ for (const mode of ['confirm', 'cancel', 'trim instructions', 'whitespace is can
     const response = mode === 'confirm' ? { verdict: 'confirm' }
       : mode === 'trim instructions' || mode === 'failed custom response retains text' ? { verdict: 'cancel', instruction: 'Keep the sample' }
       : { verdict: 'cancel' };
-    const expected = { command: 'resolve-suspension', response };
+    const expected = { command: 'resolve-suspension', suspensionKey: key, response };
     await sendDecision(prompt, buttonName, isMobile);
     if (mode === 'failed custom response retains text') {
       await expect(page.getByText('Could not send the response. Try again.', { exact: true })).toBeVisible();

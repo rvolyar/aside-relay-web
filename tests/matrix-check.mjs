@@ -25,8 +25,7 @@ let executed = 0;
 function walk(suite) {
   for (const spec of suite.specs ?? []) {
     const key = spec.file + ':' + spec.title;
-    if (scenarios.has(key)) throw new Error(`Duplicate scenario: ${key}`);
-    const projects = new Set();
+    const projects = scenarios.get(key) ?? new Set();
     for (const test of spec.tests) {
       if (projects.has(test.projectName)) throw new Error(`Duplicate project for ${key}`);
       projects.add(test.projectName);
@@ -34,14 +33,16 @@ function walk(suite) {
       if (final && final !== 'skipped') executed++;
       if (test.expectedStatus !== 'passed' || final !== 'passed') failed++;
     }
-    if (projects.size !== expectedProjects.length || !expectedProjects.every(project => projects.has(project))) {
-      throw new Error(`Incomplete project coverage for ${key}`);
-    }
     scenarios.set(key, projects);
   }
   for (const nested of suite.suites ?? []) walk(nested);
 }
 for (const suite of report.suites) walk(suite);
+for (const [key, projects] of scenarios) {
+  if (projects.size !== expectedProjects.length || !expectedProjects.every(project => projects.has(project))) {
+    throw new Error(`Incomplete project coverage for ${key}`);
+  }
+}
 if (report.errors.length || scenarios.size !== expectedScenarios || executed !== expectedScenarios * expectedProjects.length) {
   throw new Error(`Incomplete matrix: ${scenarios.size} scenarios, ${executed} executions, ${report.errors.length} runner errors`);
 }

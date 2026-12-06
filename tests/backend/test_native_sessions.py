@@ -2,6 +2,7 @@
 from tests.backend import support
 
 import copy
+import json
 from unittest.mock import patch
 
 from daemon import ACCOUNT_ID
@@ -348,7 +349,13 @@ class NativeSessionContractTests(support.IsolatedBackendTest):
                 async with support.api_client() as client:
                     response = await client.post(
                         f"/api/native/sessions/{SESSION_ID}/command",
-                        json={"command": "resolve-suspension", "response": response_body},
+                        json={
+                            "command": "resolve-suspension",
+                            "suspensionKey": json.dumps([
+                                kind, "suspension-1", session["suspension"].get("requestId"), "tool-1", None,
+                            ], separators=(",", ":")),
+                            "response": response_body,
+                        },
                     )
                 self.assertEqual(response.status_code, 200)
                 payload = calls[1][1]
@@ -365,7 +372,8 @@ class NativeSessionContractTests(support.IsolatedBackendTest):
         calls = self.stub({"sessions.get": waiting, "sessions.interrupt": {"status": "interrupted"}})
         async with support.api_client() as client:
             response = await client.post(
-                f"/api/native/sessions/{SESSION_ID}/command", json={"command": "cancel-question"},
+                f"/api/native/sessions/{SESSION_ID}/command",
+                json={"command": "cancel-question", "suspensionKey": '["ask-user-question",null,null,"tool-1",null]'},
             )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(calls[1], (
@@ -377,7 +385,8 @@ class NativeSessionContractTests(support.IsolatedBackendTest):
         calls = self.stub({"sessions.get": self.session})
         async with support.api_client() as client:
             rejected = await client.post(
-                f"/api/native/sessions/{SESSION_ID}/command", json={"command": "cancel-question"},
+                f"/api/native/sessions/{SESSION_ID}/command",
+                json={"command": "cancel-question", "suspensionKey": '["ask-user-question",null,null,"tool-1",null]'},
             )
         self.assertEqual(rejected.status_code, 409)
         self.assertEqual(len(calls), 1)
@@ -440,7 +449,8 @@ class NativeSessionContractTests(support.IsolatedBackendTest):
             ({"command": "unknown"}, 400),
             ({"command": "sidechat", "prompt": "", "quote": "text"}, 400),
             ({"command": "branch", "messageId": "missing"}, 400),
-            ({"command": "resolve-suspension", "response": {"verdict": "allow"}}, 409),
+            ({"command": "resolve-suspension", "response": {"verdict": "allow"}}, 400),
+            ({"command": "resolve-suspension", "suspensionKey": "stale-key", "response": {"verdict": "allow"}}, 409),
         ]
         for payload, expected in cases:
             with self.subTest(payload=payload):

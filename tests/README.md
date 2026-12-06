@@ -31,7 +31,7 @@ daemon is required. `ASIDE_TEST_PYTHON` can select another Python executable.
 | `npm run test:smoke` | Product identity, production boot and reconnect recovery | Built JavaScript in JSDOM; no browser layout engine |
 | `npm run test:e2e` | User journeys and layout | Built application in Chromium and iPhone-sized WebKit; stateful synthetic HTTP/WebSocket backend |
 | `npm run test:matrix` | Extended interaction and failure audit | 1,000 named scenarios in each browser; report rejects missing or skipped executions |
-| `npm run test:repeat` | Browser repeatability | Runs every browser scenario three times, with retries disabled |
+| `npm run test:repeat` | Browser repeatability | Runs the standard browser suite three times, with retries disabled |
 
 `test:smoke`, `test:e2e`, and `test:repeat` require a current production build.
 `npm test` builds it automatically. A failed layer stops the aggregate command.
@@ -42,6 +42,13 @@ Browser failures save screenshots, traces, and an HTML report under
 The extended matrix runs separately after `npm run build` and writes its
 counted results to `output/playwright/matrix/results.json`. It uses the same
 synthetic backend and does not require a live Aside account.
+
+The matrix has four sets of 250 scenarios.
+
+- Attachments, media, Markdown rendering, appearance, and dictation
+- Conversation navigation, search, filtering, and lifecycle actions
+- Drafts, sends, queues, streaming, history, and keyboard input
+- Workspace, browser controls, handoffs, and prompt recovery
 
 ## Benchmark mobile web
 

@@ -28,6 +28,15 @@ function json(route: Route, value: unknown, status = 200) {
   return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value) });
 }
 
+export function suspensionKey(suspension: unknown) {
+  if (typeof suspension !== 'object' || !suspension || typeof Reflect.get(suspension, 'kind') !== 'string') return null;
+  const identifiers = ['id', 'requestId', 'toolCallId', 'tool_call_id'].map(field => {
+    const value = Reflect.get(suspension, field);
+    return typeof value === 'string' && value.trim() ? value : null;
+  });
+  return identifiers.some(Boolean) ? JSON.stringify([Reflect.get(suspension, 'kind'), ...identifiers]) : null;
+}
+
 function session(id: string, title: string, overrides: Partial<Session> = {}): Session {
   const seconds = Date.now() / 1000;
   return { id, title, status: 'idle', unread: false, isPinned: false, pinned: false, updatedAt: new Date(seconds * 1000).toISOString(), mtime: seconds, preview: title, lastPrompt: title, bytes: 128, hasLog: true, statusLabel: 'Completed', ...overrides };
@@ -280,7 +289,7 @@ export class MockAside {
 
   private nativeSession(route: Route, method: string, id: string, action: string | undefined, body: unknown, url: URL) {
     const item = this.sessions.find(entry => entry.id === id);
-    if (method === 'GET' && url.searchParams.get('brief') === 'true') return json(route, { ...this.workspace, sessionId: id });
+    if (method === 'GET' && url.searchParams.get('brief') === 'true') return json(route, { ...this.workspace, sessionId: id, suspensionKey: suspensionKey(this.workspace.suspension) });
     if (method === 'PATCH') { if (item) { Object.assign(item, body); if (typeof Reflect.get(body as object, 'pinned') === 'boolean') item.isPinned = Boolean(Reflect.get(body as object, 'pinned')); } return json(route, { result: item }); }
     if (method === 'POST' && action === 'read') { if (item) item.unread = false; return json(route, { result: { unread: false } }); }
     if (method === 'POST' && action === 'unread') { if (item) item.unread = true; return json(route, { result: { unread: true } }); }
@@ -291,7 +300,12 @@ export class MockAside {
       if (command === 'sidechat') return json(route, { result: { id: SIDECHAT } });
       if (command === 'branch') return json(route, { result: { session: { id: SIDECHAT } } });
       if (command === 'edit-user-message') return json(route, { result: { ok: true } });
-      if (command === 'resolve-suspension' || command === 'cancel-question') { this.workspace = { ...this.workspace, suspension: undefined, status: 'running' }; return json(route, { result: { ok: true } }); }
+      if (command === 'resolve-suspension' || command === 'cancel-question') {
+        const key = suspensionKey(this.workspace.suspension);
+        if (!key || Reflect.get(body as object, 'suspensionKey') !== key) return json(route, { detail: 'This request has changed. Review the latest prompt.' }, 409);
+        this.workspace = { ...this.workspace, suspension: undefined, status: 'running' };
+        return json(route, { result: { ok: true } });
+      }
       if (command === 'end-browser-handoff') {
         const toolState = this.workspace.toolState as { handoff?: { toolCallId: string } } | undefined;
         if (toolState?.handoff?.toolCallId !== Reflect.get(body as object, 'toolCallId')) {

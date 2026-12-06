@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import time
@@ -25,6 +26,7 @@ _SESSION_FIELDS = (
     "queuedMessages", "steeringMessages", "toolState", "suspension", "transcriptRevision",
     "unread", "waiting", "pinned", "archivedAt",
 )
+_STALE_SUSPENSION = "This request has changed. Review the latest prompt."
 
 
 def _require_session_id(session_id: str) -> None:
@@ -134,6 +136,7 @@ async def get_native_session(session_id: str, brief: bool = Query(False)):
     return {
         "session": {key: session[key] for key in _SESSION_FIELDS if key in session},
         "suspension": session.get("suspension"),
+        "suspensionKey": _suspension_key(session.get("suspension")),
         "children": children,
         "todos": todo_state.get("todos") if isinstance(todo_state.get("todos"), list) else [],
         "subagents": subagent_state.get("subagents")
@@ -265,12 +268,29 @@ async def _end_browser_handoff(session: dict, payload: dict):
     return {"ok": True}
 
 
-async def _resolve_suspension(session: dict, payload: dict):
-    if set(payload) != {"command", "response"} or not isinstance(payload.get("response"), dict):
-        raise HTTPException(400, "Invalid suspension response.")
+def _suspension_key(suspension: object) -> str | None:
+    if not isinstance(suspension, dict) or not isinstance(suspension.get("kind"), str):
+        return None
+    values = [suspension.get(field) for field in ("id", "requestId", "toolCallId", "tool_call_id")]
+    identifiers = [value if isinstance(value, str) and value.strip() else None for value in values]
+    if not any(identifiers):
+        return None
+    return json.dumps([suspension["kind"], *identifiers], ensure_ascii=False, separators=(",", ":"))
+
+
+def _matching_suspension(session: dict, supplied_key: object) -> dict:
+    if not isinstance(supplied_key, str) or not supplied_key.strip():
+        raise HTTPException(400, "A prompt identity is required. Reopen this request in Relay.")
     suspension = session.get("suspension")
-    if not isinstance(suspension, dict):
-        raise HTTPException(409, "This conversation is not waiting for a response.")
+    if not isinstance(suspension, dict) or _suspension_key(suspension) != supplied_key:
+        raise HTTPException(409, _STALE_SUSPENSION)
+    return suspension
+
+
+async def _resolve_suspension(session: dict, payload: dict):
+    if set(payload) != {"command", "response", "suspensionKey"} or not isinstance(payload.get("response"), dict):
+        raise HTTPException(400, "Invalid suspension response.")
+    suspension = _matching_suspension(session, payload["suspensionKey"])
     kind = suspension.get("kind")
     response = payload["response"]
     if kind in ("approval", "permission-approval"):
@@ -330,10 +350,10 @@ async def _resolve_suspension(session: dict, payload: dict):
 
 
 async def _cancel_question(session: dict, payload: dict):
-    if set(payload) != {"command"}:
+    if set(payload) != {"command", "suspensionKey"}:
         raise HTTPException(400, "Invalid question command.")
-    suspension = session.get("suspension")
-    if not isinstance(suspension, dict) or suspension.get("kind") != "ask-user-question":
+    suspension = _matching_suspension(session, payload["suspensionKey"])
+    if suspension.get("kind") != "ask-user-question":
         raise HTTPException(409, "This conversation is not waiting for an answer.")
     return await _call("sessions.interrupt", {
         "accountId": ACCOUNT_ID,

@@ -37,6 +37,8 @@ for (const [modeIndex, mode] of modes.entries()) {
       mockAside.tabs = [];
       await page.emulateMedia({ colorScheme: mode.device, reducedMotion: 'reduce' });
       await page.addInitScript(preference => {
+        // Appearance persistence uses a full reload. The cache suite covers idle warming separately.
+        Object.defineProperty(navigator, 'connection', { configurable: true, value: { saveData: true } });
         if (!localStorage.getItem('asideTheme')) localStorage.setItem('asideTheme', preference);
       }, mode.preference);
       const settings = await settingsForChat(page);
