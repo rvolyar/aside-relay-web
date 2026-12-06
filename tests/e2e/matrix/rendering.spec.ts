@@ -46,7 +46,7 @@ const shapes: RenderCase[] = [
     await reply.getByRole('button', { name: 'Show visual source' }).click();
     await expect(reply.getByRole('region', { name: 'Visual source' })).toContainText('Try it');
     await reply.getByRole('button', { name: 'Show visual preview' }).click();
-    await expect(frame.contentFrame().getByRole('button', { name: 'Try it' })).toBeVisible();
+    await expect(frame.contentFrame().getByRole('button', { name: 'Clicked' })).toBeVisible();
   } },
   { name: 'fenced text with Markdown delimiters', markdown: '```text\n# heading literal\n| pipe | x |\n</main>\n```', verify: async reply => {
     const code = reply.getByRole('region', { name: 'text code' });
@@ -100,6 +100,7 @@ for (const [shapeIndex, shape] of shapes.entries()) {
       mockAside.tabs = [];
       await page.setViewportSize({ width: env.width, height: env.height });
       await page.addInitScript(({ size, theme, standalone }) => {
+        if (window !== window.top) return;
         localStorage.setItem('asideTextSize', String(size));
         localStorage.setItem('asideTheme', theme);
         if (standalone) Object.defineProperty(navigator, 'standalone', { configurable: true, value: true });

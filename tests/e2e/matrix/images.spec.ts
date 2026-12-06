@@ -34,7 +34,7 @@ for (const [sourceIndex, source] of sources.entries()) {
       const zoomIn = viewer.getByRole('button', { name: 'Zoom in' });
       const zoomOut = viewer.getByRole('button', { name: 'Zoom out' });
       const fit = viewer.getByRole('button', { name: 'Reset zoom, 100%', exact: true });
-      const close = viewer.getByRole('button', { name: 'Close image' });
+      const close = viewer.getByRole('button', { name: 'Close image', exact: true });
       await expect(image).toHaveAttribute('src', source.expectedPath);
       await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(1200);
       await expect(zoomOut).toBeDisabled();

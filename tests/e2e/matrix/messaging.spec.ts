@@ -25,6 +25,12 @@ function row(seq: number, role: 'user' | 'assistant', text: string, responseId?:
   return { seq, role, blocks: [{ type: 'text', text }], ts: 1780000000000 + seq, ...(responseId ? { responseId } : {}) };
 }
 
+function gate() {
+  let release = () => {};
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  return { wait, release };
+}
+
 async function showSidebar(page: Page) {
   const drawer = page.getByRole('button', { name: 'Open conversations' });
   if (await drawer.isVisible()) await drawer.click();
@@ -110,9 +116,43 @@ test.describe('message delivery', () => {
   const deliveryActions = ['delayed-acceptance', 'duplicate-activation', 'failure-and-retry', 'failure-after-switch', 'reload-after-acceptance'] as const;
   for (const scope of chatScopes) for (const action of deliveryActions) for (const [shape, content] of textCases) {
     test(`MSG-SEND/${scope}/${action}/${shape}`, async ({ page, mockAside, isMobile }) => {
+      const destination = scope === 'new' ? NEW_SESSION : SESSION_A;
+      const useRest = action === 'failure-after-switch' && (shape === 'emoji' || shape === 'mixedScript');
+      const httpDeliveries: { body: unknown; release: () => void }[] = [];
+      if (useRest) {
+        await page.addInitScript(() => {
+          // Keep WebSockets offline to exercise HTTP delivery without disconnecting fetch.
+          Object.defineProperty(window, 'WebSocket', { value: class OfflineSocket {
+            static OPEN = 1;
+            readyState = 3;
+            close() {}
+          } });
+        });
+        const path = scope === 'new' ? '/api/runs' : `/api/sessions/${SESSION_A}/messages`;
+        await page.route(url => url.pathname === path, async route => {
+          if (route.request().method() !== 'POST') return route.fallback();
+          const request = gate();
+          const shouldFail = httpDeliveries.length === 0;
+          const body = route.request().postDataJSON() as { prompt: string };
+          httpDeliveries.push({ body, release: request.release });
+          await request.wait;
+          if (shouldFail) {
+            mockAside.failNextSend = false;
+            return route.fulfill({ status: 503, json: { detail: 'Synthetic delivery failure' } });
+          }
+          const rows = mockAside.messages.get(destination) ?? [];
+          mockAside.messages.set(destination, [...rows, row(rows.length, 'user', body.prompt), row(rows.length + 1, 'assistant', 'Streamed assistant reply.')]);
+          if (scope === 'new') mockAside.sessions.unshift({
+            ...mockAside.sessions[0], id: destination, title: body.prompt, isPinned: false, pinned: false,
+          });
+          return route.fulfill({ status: 202, json: { sessionId: destination, runId: 'test-http-run', running: true } });
+        });
+      }
       await openChat(page, scope);
-      await expect.poll(() => mockAside.socketConnections).toBeGreaterThan(0);
+      if (!useRest) await expect.poll(() => mockAside.socketConnections).toBeGreaterThan(0);
       const deliveries = () => mockAside.socketMessages.filter(frame => frame.op === (scope === 'new' ? 'run' : 'continue'));
+      const deliveryCount = () => useRest ? httpDeliveries.length : deliveries().length;
+      const release = () => useRest ? httpDeliveries.at(-1)?.release() : mockAside.releaseRun();
       mockAside.pauseRuns = action === 'delayed-acceptance' || action === 'duplicate-activation' || action === 'failure-after-switch';
       mockAside.failNextSend = action === 'failure-and-retry' || action === 'failure-after-switch';
       await draft(page).fill(content);
@@ -127,7 +167,7 @@ test.describe('message delivery', () => {
       } else await activate(send(page), isMobile);
       if (mockAside.pauseRuns) {
         try {
-          await expect.poll(() => deliveries().length).toBe(1);
+          await expect.poll(deliveryCount).toBe(1);
           await expect(draft(page)).toHaveValue('');
           await expect(draft(page)).not.toBeFocused();
           await expect(page.getByRole('article', { name: 'Sending message' })).toContainText(content.split('\n')[0]);
@@ -138,7 +178,7 @@ test.describe('message delivery', () => {
             await draft(page).blur();
           }
         } finally {
-          mockAside.releaseRun();
+          release();
         }
       }
       if (action === 'failure-after-switch') {
@@ -148,7 +188,24 @@ test.describe('message delivery', () => {
         if (scope === 'new') await newChat(page).click();
         else await selectChat(page, 'Alpha conversation');
         await expect(draft(page)).toHaveValue(content);
-        expect(deliveries()).toHaveLength(1);
+        expect(deliveryCount()).toBe(1);
+
+        await activate(send(page), isMobile);
+        try {
+          await expect.poll(deliveryCount).toBe(2);
+          await selectChat(page, 'Bravo conversation');
+          await expect(response(page)).toHaveText('I am waiting for approval.');
+        } finally {
+          release();
+        }
+        await expect.poll(() => mockAside.messages.get(destination)?.some(message => message.role === 'user'
+          && message.blocks.some(block => (block as { text?: string }).text === content))).toBe(true);
+        await expect(page).toHaveURL(`/c/${SESSION_B}`);
+        await expect(draft(page)).toHaveValue('A draft in the other conversation');
+        if (scope === 'new') await newChat(page).click();
+        else await selectChat(page, 'Alpha conversation');
+        await expect(draft(page)).toHaveValue('');
+        expect(deliveryCount()).toBe(2);
         return;
       }
       if (action === 'failure-and-retry') {
@@ -157,7 +214,6 @@ test.describe('message delivery', () => {
         await expect(page).toHaveURL(scope === 'new' ? '/' : `/c/${SESSION_A}`);
         await activate(send(page), isMobile);
       }
-      const destination = scope === 'new' ? NEW_SESSION : SESSION_A;
       await expect(page).toHaveURL(`/c/${destination}`);
       await expect(response(page).last()).toHaveText('Streamed assistant reply.');
       const matching = page.getByRole('article', { name: 'Your message' }).filter({ hasText: content.split('\n')[0] });
