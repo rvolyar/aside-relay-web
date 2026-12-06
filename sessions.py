@@ -311,7 +311,7 @@ _NATIVE_MESSAGES_PER_TURN = 100_000
 
 
 async def read_chat_messages(session_id: str, *, tail: int | None, before: int | None = None) -> tuple[list[dict], int]:
-    """Read daemon-created side chats before their transcript is available on disk."""
+    """Read child transcripts from Aside when neither local format has them."""
     local, offset = await asyncio.to_thread(read_messages, session_id, tail=tail, before=before)
     if local or offset or before == 0 or not re.fullmatch(r"[A-Za-z0-9]{12,32}", session_id):
         return local, offset
@@ -325,14 +325,14 @@ async def read_chat_messages(session_id: str, *, tail: int | None, before: int |
             session = await daemon.call("sessions.get", scope)
             trigger = session.get("trigger") if isinstance(session, dict) else None
             if (not isinstance(session, dict) or session.get("id") != session_id
-                    or not isinstance(trigger, dict) or trigger.get("type") != "sidechat"):
+                    or not isinstance(trigger, dict) or trigger.get("type") not in ("sidechat", "subagent")):
                 return local, offset
-            return await _sidechat_messages(scope, tail if tail is not None else 5001, before), 0
+            return await _native_turn_messages(scope, tail if tail is not None else 5001, before), 0
     except (httpx.HTTPError, OSError, KeyError, TypeError, ValueError):
         return local, offset
 
 
-async def _sidechat_messages(scope: dict, tail: int, before: int | None) -> list[dict]:
+async def _native_turn_messages(scope: dict, tail: int, before: int | None) -> list[dict]:
     # Native turn ordinals are stable. Reserve independent sequence ranges so loading
     # a different page or sending another turn never renumbers an existing message.
     stride = _NATIVE_MESSAGES_PER_TURN

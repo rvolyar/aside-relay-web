@@ -5,6 +5,46 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole('article', { name: 'Response' })).toContainText('Hello from the assistant.');
 });
 
+test('opening an agent keeps the parent and draft until the transcript is available', async ({ page, mockAside }, testInfo) => {
+  const agentId = 'agentsession01';
+  const title = 'Research photo editing tools';
+  const historyPath = `/api/sessions/${agentId}/messages`;
+  const child = { id: agentId, title, status: 'idle' };
+  mockAside.workspace = { ...mockAside.workspace, children: [child] };
+  await page.route(`**/api/native/sessions/${agentId}?brief=true`, route =>
+    route.fulfill({ json: { session: child, children: [], subagents: [] } }));
+  const composer = page.locator('#draft');
+  await composer.fill('Parent draft');
+  await composer.blur();
+  await page.getByRole('button', { name: /^Open agents,/ }).click();
+  const agents = page.getByRole('dialog', { name: 'Agents', exact: true });
+  const open = agents.getByRole('article').filter({ hasText: title }).getByRole('button', { name: 'Open', exact: true });
+  const release = mockAside.holdNextRequest('GET', historyPath);
+  if (testInfo.project.name === 'mobile-webkit') await open.tap();
+  else await open.click();
+  await expect(agents.getByRole('button', { name: 'Opening…' })).toBeDisabled();
+  await expect(page).toHaveURL(new RegExp(`/c/${SESSION_A}$`));
+  release();
+  await expect(page.getByText("Couldn't open this agent’s conversation. Try again.", { exact: true })).toBeVisible();
+  await expect(open).toBeEnabled();
+  await expect(page).toHaveURL(new RegExp(`/c/${SESSION_A}$`));
+  await expect(composer).toHaveValue('Parent draft');
+
+  mockAside.messages.set(agentId, [{ seq: 300_001, role: 'assistant', ts: Date.now(),
+    blocks: [{ type: 'text', text: 'The research transcript is available.' }] }]);
+  if (testInfo.project.name === 'mobile-webkit') await open.tap();
+  else await open.click();
+  await expect(page).toHaveURL(new RegExp(`/c/${agentId}$`));
+  await expect(agents).toHaveCount(0);
+  await expect(page.locator('#header').getByText(title, { exact: true })).toBeVisible();
+  await expect(page.getByRole('article', { name: 'Response' })).toContainText('The research transcript is available.');
+  expect(mockAside.calls.filter(call => call.method === 'GET' && call.path.startsWith(historyPath))).toHaveLength(2);
+
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/c/${SESSION_A}$`));
+  await expect(composer).toHaveValue('Parent draft');
+});
+
 test('send clears and blurs immediately, uses one action button, then streams', async ({ page, mockAside }, testInfo) => {
   mockAside.pauseRuns = true;
   const composer = page.getByRole('textbox', { name: 'Message' });

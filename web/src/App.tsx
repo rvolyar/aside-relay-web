@@ -139,7 +139,8 @@ export function App() {
   const hasTranscript = chat.messages.length > 0 || chat.pendingPrompt !== undefined || chat.isRunning || !!chat.liveAssistant?.text;
   const hasFloatingDock = isMobileLayout && hasTranscript && !chat.authError;
   const effectiveFilesSessionId = filesSessionId ?? chat.sessionId;
-  const sessionTitle = chat.sessions.find(session => session.id === chat.sessionId)?.title || (chat.sessionId ? 'Conversation' : 'New chat');
+  const workspaceTitle = workspaceState?.sessionId === chat.sessionId ? workspaceState?.title : undefined;
+  const sessionTitle = chat.sessions.find(session => session.id === chat.sessionId)?.title || workspaceTitle || (chat.sessionId ? 'Conversation' : 'New chat');
   const toasts = [...chat.toasts, ...localToasts].sort((first, second) => first.createdAt - second.createdAt);
 
   function changeAtBottom(isAtBottom: boolean) { setCanJump(!isAtBottom); }
@@ -194,7 +195,11 @@ export function App() {
   }, [themeMode, appearance]);
   function newChat() { chat.newChat(); setRunOptions(undefined); setRevision(value => value + 1); setDrawer(false); setMenuSession(undefined); setAddingContext(false); changeAtBottom(true); }
   function newIncognitoChat() { newChat(); setRunOptions({ mode: 'incognito' }); }
-  function openSession(id: string) { if (id !== chat.sessionId || chat.isShowingCachedHistory && !chat.isOpening) void chat.openSession(id); setRunOptions(undefined); setRevision(value => value + 1); setDrawer(false); setMenuSession(undefined); setAddingContext(false); changeAtBottom(true); }
+  function resetConversationView() { setRunOptions(undefined); setRevision(value => value + 1); setDrawer(false); setMenuSession(undefined); setAddingContext(false); changeAtBottom(true); }
+  function openSession(id: string) { if (id !== chat.sessionId || chat.isShowingCachedHistory && !chat.isOpening) void chat.openSession(id); resetConversationView(); }
+  async function openAgentSession(id: string) {
+    if (await chat.openSession(id, true, { keepCurrentOnFailure: true })) resetConversationView();
+  }
   function openContextPicker() {
     setDrawer(false);
     setMenuSession(undefined);
@@ -467,7 +472,7 @@ export function App() {
           </div>
         </section>}
         {isMobileLayout && browserPreview}
-        {chat.isReady && !chat.isOpening && !chat.isShowingCachedHistory && !chat.authError && <SessionWorkspace chat={chat} notify={notify} onOpenSession={openSession} onOutputs={() => openPanel('files')} onStateChange={setWorkspaceState} compactToolbarTarget={keyboardSize === 'closed' ? null : composerActivitySlot} largeText={textSize >= 175} />}
+        {chat.isReady && !chat.isOpening && !chat.isShowingCachedHistory && !chat.authError && <SessionWorkspace chat={chat} notify={notify} onOpenSession={openAgentSession} onOutputs={() => openPanel('files')} onStateChange={setWorkspaceState} compactToolbarTarget={keyboardSize === 'closed' ? null : composerActivitySlot} largeText={textSize >= 175} />}
         <Composer runOptions={runOptions} chat={chat} onBrowser={() => openPanel('browser')} draft={draft} draftKey={draftKey} setDraft={setDraft} revision={revision} notify={notify} textSize={textSize} uiFont={appearance.uiFont} keyboardSize={keyboardSize} activitySlotRef={setComposerActivitySlot}
           useNativeFilePicker={useNativeFilePicker} isAddingContext={isAddingContext && !chat.authError} onOpenContext={openContextPicker} onCloseContext={() => setAddingContext(false)} />
       </div>

@@ -55,6 +55,7 @@ type WorkspaceOutput = { id: string; name: string };
 
 export type SessionWorkspaceState = {
   sessionId: string;
+  title?: string;
   status: string;
   summary?: string;
   suspension?: WorkspaceSuspension;
@@ -69,7 +70,7 @@ type WorkspacePanel = 'activity' | 'agents' | 'todos' | 'summary' | { suspension
 export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onStateChange, compactToolbarTarget, largeText }: {
   chat: UseChat;
   notify: (message: string, kind?: 'error' | 'success') => void;
-  onOpenSession: (sessionId: string) => void;
+  onOpenSession: (sessionId: string) => Promise<void>;
   onOutputs?: () => void;
   onStateChange?: (state: SessionWorkspaceState | undefined) => void;
   compactToolbarTarget: HTMLElement | null;
@@ -256,7 +257,7 @@ export function SessionWorkspace({ chat, notify, onOpenSession, onOutputs, onSta
 
 function AgentPanel({ agents, onOpenSession }: {
   agents: WorkspaceAgent[];
-  onOpenSession: (sessionId: string) => void;
+  onOpenSession: (sessionId: string) => Promise<void>;
 }) {
   const colors = subagentColors(agents.map(agent => agent.id));
   return agents.length ? <div {...stylex.props(styles.list)}>{(['active', 'complete', 'failed'] as const).map(status => {
@@ -265,12 +266,18 @@ function AgentPanel({ agents, onOpenSession }: {
   })}</div> : <DialogDescription>No agents in this session.</DialogDescription>;
 }
 
-function AgentCard({ agent, color, onOpenSession }: { agent: WorkspaceAgent; color?: SubagentColor; onOpenSession: (sessionId: string) => void }) {
+function AgentCard({ agent, color, onOpenSession }: { agent: WorkspaceAgent; color?: SubagentColor; onOpenSession: (sessionId: string) => Promise<void> }) {
+  const [isOpening, setOpening] = useState(false);
+  async function open() {
+    setOpening(true);
+    try { await onOpenSession(agent.id); }
+    finally { setOpening(false); }
+  }
   return <article {...stylex.props(styles.card)}>
     <div {...stylex.props(styles.cardHeading)}><SubagentIcon sessionId={agent.id} color={color} /><div {...stylex.props(styles.cardIdentity)}><strong>{agent.title}</strong><span>{[agent.model, agent.duration].filter(Boolean).join(' · ')}</span></div><Status status={agent.status} /></div>
     {agent.progress && <p {...stylex.props(styles.cardText)}>{agent.progress}</p>}
     {agent.preview && <p {...stylex.props(styles.preview)}>{agent.preview}</p>}
-    <div {...stylex.props(styles.cardActions)}><Button size="compact" onClick={() => onOpenSession(agent.id)}>{agent.status === 'active' ? 'Open & follow up' : 'Open'}</Button></div>
+    <div {...stylex.props(styles.cardActions)}><Button size="compact" disabled={isOpening} onClick={open}>{isOpening ? 'Opening…' : agent.status === 'active' ? 'Open & follow up' : 'Open'}</Button></div>
   </article>;
 }
 
@@ -334,6 +341,7 @@ function parseWorkspaceState(value: unknown, sessionId: string): SessionWorkspac
   const subagents = Array.isArray(value.subagents) ? value.subagents : [];
   return {
     sessionId,
+    title: getText(session.title),
     status: typeof session.status === 'string' ? session.status : 'idle',
     summary: typeof value.summary === 'string' && value.summary.trim() ? value.summary : undefined,
     suspension,

@@ -163,7 +163,7 @@ class ApiTests(support.IsolatedBackendTest):
                     self.assertEqual(response.status_code, 200)
                     self.assertFalse(response.json()["cacheable"])
 
-    async def test_native_sidechat_history_pages_without_renumbering_live_turns(self):
+    async def test_native_child_history_pages_without_renumbering_live_turns(self):
         transcript = {
             "old": [{"role": "user", "content": "Earlier question"}, {"role": "assistant", "content": "Earlier answer"}],
             "new": [{"role": "user", "content": "New question"}, {"role": "assistant", "content": "New answer"}],
@@ -171,7 +171,7 @@ class ApiTests(support.IsolatedBackendTest):
 
         def native(procedure, request):
             if procedure == "sessions.get":
-                return {"id": support.SESSION_ID, "trigger": {"type": "sidechat"}, "status": "idle"}
+                return {"id": support.SESSION_ID, "trigger": {"type": trigger_type}, "status": "idle"}
             if procedure == "sessions.turns.list":
                 if request.get("cursor", 8) <= 7:
                     return {"transcriptRevision": 1, "turns": [{"id": "old", "ordinal": 3}]}
@@ -182,17 +182,19 @@ class ApiTests(support.IsolatedBackendTest):
 
         self.native_call.side_effect = native
         path = f"/api/sessions/{support.SESSION_ID}/messages"
-        with patch("server.sessions.session_dir", return_value=self.root):
-            async with support.api_client() as client:
-                page = (await client.get(path, params={"tail": 2})).json()
-                before = page["messages"][0]["seq"]
-                older = (await client.get(path, params={"tail": 2, "before": before})).json()
-                all_messages = (await client.get(path, params={"tail": 5})).json()
+        for trigger_type in ("sidechat", "subagent"):
+            with self.subTest(trigger=trigger_type), patch("server.sessions.session_dir", return_value=self.root):
+                async with support.api_client() as client:
+                    page = (await client.get(path, params={"tail": 2})).json()
+                    self.assertEqual([m["blocks"][0]["text"] for m in page["messages"]], ["New question", "New answer"])
+                    before = page["messages"][0]["seq"]
+                    older = (await client.get(path, params={"tail": 2, "before": before})).json()
+                    all_messages = (await client.get(path, params={"tail": 5})).json()
 
-        self.assertTrue(page["hasOlder"])
-        self.assertFalse(older["hasOlder"])
-        self.assertEqual([m["blocks"][0]["text"] for m in older["messages"]], ["Earlier question", "Earlier answer"])
-        self.assertEqual(all_messages["messages"], older["messages"] + page["messages"])
+                self.assertTrue(page["hasOlder"])
+                self.assertFalse(older["hasOlder"])
+                self.assertEqual([m["blocks"][0]["text"] for m in older["messages"]], ["Earlier question", "Earlier answer"])
+                self.assertEqual(all_messages["messages"], older["messages"] + page["messages"])
 
     async def test_invalid_run_input_never_launches_an_agent(self):
         start = AsyncMock()

@@ -154,7 +154,7 @@ export type UseChat = {
   refreshMessages: () => Promise<boolean>
   loadOlderMessages: (beforePrepend?: (signal: AbortSignal) => void | Promise<void>) => Promise<void>
   loadMore: () => Promise<void>
-  openSession: (sessionId: string) => Promise<boolean>
+  openSession: (sessionId: string, shouldNavigate?: boolean, options?: { keepCurrentOnFailure: boolean }) => Promise<boolean>
   newChat: () => void
   send: (prompt: string, attachments?: UploadAttachment[], model?: ModelConfig, options?: RunOptions) => Promise<boolean>
   queue: (prompt: string, attachments?: UploadAttachment[], shouldSteer?: boolean) => Promise<boolean>

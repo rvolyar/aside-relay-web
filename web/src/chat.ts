@@ -496,10 +496,10 @@ export const useChat = (): UseChat => {
 
   const fetchMessages = useCallback(
     async (selectedSessionId: string, generation: number, discardHistory = false, opening?: {
-      preview?: CachedHistory; preload?: HistoryPreload; signal: AbortSignal;
+      preview?: CachedHistory; preload?: HistoryPreload; snapshot?: HistorySnapshot; signal: AbortSignal;
     }) => {
       const accessRevision = historyAccessRevisionRef.current
-      const warmed = await opening?.preload?.promise
+      const warmed = opening?.snapshot ?? await opening?.preload?.promise
       if (opening?.signal.aborted || accessRevision !== historyAccessRevisionRef.current) return false
       const result = warmed?.sessionId === selectedSessionId && (warmed.running || warmed.messages.length)
         ? warmed
@@ -676,13 +676,33 @@ export const useChat = (): UseChat => {
   }, [])
 
   const openSession = useCallback(
-    async (selectedSessionId: string, shouldNavigate = true) => {
+    async (selectedSessionId: string, shouldNavigate = true, options?: { keepCurrentOnFailure: boolean }) => {
       openingHistoryRequestRef.current?.abort()
       const preload = historyPreloadRef.current?.sessionId === selectedSessionId ? historyPreloadRef.current : undefined
       if (preload) historyPreloadRef.current = undefined
       else abortHistoryPreload()
       const controller = preload?.controller ?? new AbortController()
       openingHistoryRequestRef.current = controller
+      let snapshot: HistorySnapshot | undefined
+      if (options?.keepCurrentOnFailure) {
+        // Confirm the child can open before leaving the parent transcript.
+        try {
+          const warmed = await preload?.promise
+          const result = warmed?.sessionId === selectedSessionId && (warmed.running || warmed.messages.length)
+            ? warmed
+            : await requestHistory(selectedSessionId, MESSAGE_TAIL, controller.signal)
+          if (!controller.signal.aborted && result.sessionId === selectedSessionId && (result.running || result.messages.length)) {
+            snapshot = result
+          }
+        } catch {
+          // Keep the current conversation open on failed history requests.
+        }
+        if (!snapshot) {
+          if (openingHistoryRequestRef.current === controller) openingHistoryRequestRef.current = undefined
+          if (!controller.signal.aborted) pushToast("Couldn't open this agent’s conversation. Try again.")
+          return false
+        }
+      }
       rememberCurrentHistory()
       const privateSession = sessionsRef.current.some(item => item.id === selectedSessionId && item.incognito)
       const preview = privateSession ? undefined : cachedHistory(historiesRef.current, selectedSessionId)
@@ -726,7 +746,7 @@ export const useChat = (): UseChat => {
       }
       try {
         const exists = await fetchMessages(selectedSessionId, generation, false, {
-          preview, preload, signal: controller.signal,
+          preview, preload, snapshot, signal: controller.signal,
         })
         if (!exists && !controller.signal.aborted && generation === openGenerationRef.current) forgetMissingConversation()
         return exists
@@ -754,7 +774,7 @@ export const useChat = (): UseChat => {
       }
     },
     [abortHistoryPreload, cancelPendingRequests, clearHistoryCache, clearLiveAssistant, fetchMessages, pushToast,
-      releaseQueueEdit, rememberCurrentHistory, resetMessageHistory, sendSocket],
+      releaseQueueEdit, rememberCurrentHistory, requestHistory, resetMessageHistory, sendSocket],
   )
 
   const refreshMessages = useCallback(async () => {
