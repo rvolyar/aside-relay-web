@@ -18,7 +18,7 @@ import { VISUAL_MESSAGE_PREFIX, visualDocument, visualTheme } from './visual';
 import { Activity } from './Activity';
 import { useMessageMenu } from './useMessageMenu';
 import { QueuedBubble } from './QueuedMessages';
-import { FileDownload, MediaPlayer, type MediaFormat } from './MediaPlayer';
+import { FileDownload, getMediaFormat, MediaPlayer, type MediaFormat } from './MediaPlayer';
 import { PdfPreview } from './PdfPreview';
 import { isIOSHomeScreenApp } from './relayNavigation';
 import { Button } from './Button';
@@ -585,8 +585,8 @@ const markdownComponents: Components = {
     const { sessionId } = useContext(MarkdownContext);
     const pdfHref = href && conversationPdfHref(href, sessionId);
     if (pdfHref && isIOSHomeScreenApp()) return <AttachmentLink href={pdfHref} format="pdf">{children}</AttachmentLink>;
-    const format = href?.match(/\.(mp3|mp4)$/i)?.[1].toLowerCase();
-    if (href && (format === 'mp3' || format === 'mp4')) {
+    const format = href ? getMediaFormat(href) : undefined;
+    if (href && format) {
       const isRelayFile = /^\/api\/(?:sessions\/[A-Za-z0-9]{12,32}\/file\/.+|upload\/[^/]+)$/i.test(href);
       if (isRelayFile) return <AttachmentLink href={href} format={format}>{children}</AttachmentLink>;
       if (sessionId && !/^(?:[a-z][a-z\d+.-]*:|[/#?])/i.test(href)) {
