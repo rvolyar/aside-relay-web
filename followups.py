@@ -76,6 +76,8 @@ class FollowupQueue:
             if not isinstance(items, list):
                 continue
             clean_items = []
+            paused = bool(state.get("paused"))
+            now = time.time()
             for item in items:
                 if not isinstance(item, dict) or not isinstance(item.get("id"), str):
                     continue
@@ -89,8 +91,13 @@ class FollowupQueue:
                     "status": status,
                 }
                 held_until = item.get("heldUntil")
-                if isinstance(held_until, (int, float)) and held_until > time.time():
-                    clean["heldUntil"] = held_until
+                if isinstance(held_until, (int, float)):
+                    if held_until > now:
+                        clean["heldUntil"] = held_until
+                    else:
+                        # Match the running queue: an abandoned edit needs review.
+                        paused = True
+                        changed = True
                 if isinstance(item.get("acceptanceSeq"), int):
                     clean["acceptanceSeq"] = item["acceptanceSeq"]
                 if isinstance(item.get("acceptanceText"), str):
@@ -114,9 +121,7 @@ class FollowupQueue:
             if clean_items or clean_completed_ids:
                 self._sessions[session_id] = {
                     "items": clean_items,
-                    "paused": bool(state.get("paused")) or any(
-                        item["status"] == "error" for item in clean_items
-                    ),
+                    "paused": paused or any(item["status"] == "error" for item in clean_items),
                     "completedIds": clean_completed_ids,
                 }
         if changed:
@@ -181,20 +186,30 @@ class FollowupQueue:
             return self._public(session_id)
 
     async def enqueue(self, session_id: str, item: QueueItem) -> dict:
-        if self.native_queue is not None and await self.is_running(session_id):
-            return await self._enqueue_native(session_id, item)
-        async with self._lock(session_id):
-            state = self._state(session_id)
-            is_known = item["id"] in state["completedIds"] or any(
-                existing["id"] == item["id"] for existing in state["items"]
-            )
-            if not is_known:
-                state["items"].append({**item, "status": "queued"})
+        adapter = self.native_queue
+        is_running = adapter is not None and await self.is_running(session_id)
+        with self._native_mutation(session_id, is_running):
+            async with self._lock(session_id):
+                state = self._state(session_id)
+                is_known = item["id"] in state["completedIds"] or any(
+                    existing["id"] == item["id"] for existing in state["items"]
+                )
+                if is_known:
+                    return self._public(session_id)
+                # Pause can change while the run status is being fetched.
+                use_native = adapter is not None and is_running and not state["paused"]
+                pending = {**item, "status": "queued"}
+                if use_native:
+                    pending["status"] = "sending"
+                    pending["nativePrompt"] = adapter.prompt(item)
+                state["items"].append(pending)
                 self._save()
-            result = self._public(session_id)
-        await self.queue_changed(session_id, result)
-        self._wake.set()
-        return result
+                result = self._public(session_id)
+            await self.queue_changed(session_id, result)
+            if use_native:
+                return await self._submit_native(session_id, adapter, pending)
+            self._wake.set()
+            return result
 
     async def edit(self, session_id: str, item_id: str, update: QueueItem | None,
                    is_editing: bool) -> dict:
@@ -479,47 +494,32 @@ class FollowupQueue:
         except Exception:
             log.exception("follow-up queue check failed session=%s", session_id)
 
-    async def _enqueue_native(self, session_id: str, item: QueueItem) -> dict:
-        with self._native_mutation(session_id):
-            return await self._enqueue_native_item(session_id, item)
-
-    async def _enqueue_native_item(self, session_id: str, item: QueueItem) -> dict:
-        async with self._lock(session_id):
-            state = self._state(session_id)
-            if item["id"] in state["completedIds"]:
-                return self._public(session_id)
-            existing = next((value for value in state["items"]
-                             if value["id"] == item["id"]), None)
-            if existing is not None:
-                return self._public(session_id)
-            pending = {**item, "status": "sending",
-                       "nativePrompt": self.native_queue.prompt(item)}
-            state["items"].append(pending)
-            self._save()
-            sending = self._public(session_id)
-        await self.queue_changed(session_id, sending)
+    async def _submit_native(self, session_id: str, adapter: NativeQueue,
+                             pending: QueueItem) -> dict:
+        item_id = str(pending["id"])
         try:
             async with self._native_lock(session_id):
-                native = await self.native_queue.enqueue(session_id, pending)
+                native = await adapter.enqueue(session_id, pending)
         except Exception:
             async with self._lock(session_id):
-                pending = self._find(session_id, str(item["id"]))
-                pending["status"] = "error"
-                pending["error"] = "The message could not be queued in Aside."
-                self._state(session_id)["paused"] = True
-                self._save()
-                result = self._public(session_id)
-            await self.queue_changed(session_id, result)
+                state = self._sessions.get(session_id)
+                result = None
+                if state and any(item is pending for item in state["items"]):
+                    pending["status"] = "error"
+                    pending["error"] = "The message could not be queued in Aside."
+                    state["paused"] = True
+                    self._save()
+                    result = self._public(session_id)
+            if result is not None:
+                await self.queue_changed(session_id, result)
             raise
         async with self._lock(session_id):
-            state = self._state(session_id)
-            try:
-                pending = self._find(session_id, str(item["id"]))
-            except ItemNotFound:
+            state = self._sessions.get(session_id)
+            if not state or not any(item is pending for item in state["items"]):
                 return self._public(session_id)
             if native is None:
                 state["items"].remove(pending)
-                self._remember_completed(state, str(item["id"]))
+                self._remember_completed(state, item_id)
                 self._drop_empty(session_id)
             else:
                 pending["status"] = "queued"
@@ -577,22 +577,9 @@ class FollowupQueue:
                         item["status"] = "queued"
                         item.pop("error", None)
                     changed = True
-            unbound = [item for item in state["items"] if "native" not in item]
-            for current in native_by_key.values():
-                match = next((item for item in unbound
-                              if item.get("status") in ("queued", "sending", "error")
-                              and (item.get("nativePrompt") == current["prompt"]
-                                   or item.get("prompt") == current["prompt"])), None)
-                if match is not None:
-                    is_sending = match.get("status") == "sending"
-                    match["native"] = current["native"]
-                    match["nativePrompt"] = current["prompt"]
-                    if not is_sending:
-                        match["status"] = "queued"
-                        match.pop("error", None)
-                    unbound.remove(match)
-                else:
-                    state["items"].append(current)
+            if native_by_key:
+                # Equal text can belong to separate messages from different clients.
+                state["items"].extend(native_by_key.values())
                 changed = True
             self._drop_empty(session_id)
             if changed:

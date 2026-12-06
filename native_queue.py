@@ -59,7 +59,12 @@ class NativeQueue:
             raise NativeQueueError("Aside did not accept the queued message")
         for delay in _POLL_DELAYS:
             await asyncio.sleep(delay)
-            values = await self.list(session_id)
+            try:
+                values = await self.list(session_id)
+            except NativeQueueError:
+                # Aside already accepted the submission. This read only identifies
+                # its entry for Relay's UI, so a failure must not make it retryable.
+                continue
             added = [value for value in values if _native_key(value) not in before]
             matching = [value for value in added if value.get("prompt", "").strip() == prompt]
             if len(matching) == 1:

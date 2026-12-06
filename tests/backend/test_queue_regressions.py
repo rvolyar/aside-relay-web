@@ -141,3 +141,88 @@ class QueueRegressionTests(support.IsolatedBackendTest):
         result = await queue.get(SESSION_ID)
         self.assertEqual(result["items"][0]["prompt"], "After")
         self.assertEqual(result["items"][0]["status"], "queued")
+
+
+    async def test_restart_pauses_queue_when_an_edit_lease_expired(self):
+        path = self.root / "followups.json"
+        running = AsyncMock(return_value=False)
+        deliver = AsyncMock(return_value=True)
+        changed = AsyncMock()
+        queue = followups.FollowupQueue(path, running, deliver, changed)
+        with patch("followups.time.time", return_value=1000):
+            await queue.enqueue(SESSION_ID, message("draft", "Still editing"))
+            await queue.edit(SESSION_ID, "draft", None, True)
+
+        with patch("followups.time.time", return_value=1301):
+            restarted = followups.FollowupQueue(path, running, deliver, changed)
+            await restarted._drain_one(SESSION_ID)
+            result = await restarted.get(SESSION_ID)
+            self.assertTrue(result["isPaused"])
+            self.assertFalse(result["items"][0]["isEditing"])
+            deliver.assert_not_awaited()
+
+            await restarted.resume(SESSION_ID)
+            await restarted._drain_one(SESSION_ID)
+            await restarted.enqueue(SESSION_ID, message("draft", "Retry"))
+            await restarted._drain_one(SESSION_ID)
+            deliver.assert_awaited_once()
+            self.assertEqual((await restarted.get(SESSION_ID))["items"], [])
+
+    async def test_native_refresh_does_not_claim_a_local_item_by_text(self):
+        native = ControlledNativeQueue()
+        queue = self.make_queue(native)
+        queue.is_running.return_value = False
+        await queue.enqueue(SESSION_ID, {
+            **message("local", "Same text"),
+            "attachments": [{"id": "photo"}],
+        })
+        native.items = [native_item(message("external", "Same text"), "external-key")]
+
+        result = await queue.get(SESSION_ID)
+        self.assertEqual([item["id"] for item in result["items"]], ["local", "external"])
+        native.items.clear()
+        result = await queue.get(SESSION_ID)
+        self.assertEqual([item["id"] for item in result["items"]], ["local"])
+        self.assertEqual(result["items"][0]["attachments"], [{"id": "photo"}])
+
+    async def test_pause_during_running_check_keeps_new_item_local(self):
+        native = ControlledNativeQueue()
+        queue = self.make_queue(native)
+        queue.is_running.return_value = False
+        await queue.enqueue(SESSION_ID, message("first", "First"))
+        running_started = asyncio.Event()
+        running_release = asyncio.Event()
+
+        async def running(_session_id):
+            running_started.set()
+            await running_release.wait()
+            return True
+
+        queue.is_running.side_effect = running
+        enqueue = asyncio.create_task(queue.enqueue(SESSION_ID, message("next", "Next")))
+        await asyncio.wait_for(running_started.wait(), timeout=1)
+        await queue.pause(SESSION_ID)
+        running_release.set()
+        result = await asyncio.wait_for(enqueue, timeout=1)
+
+        self.assertTrue(result["isPaused"])
+        self.assertEqual([item["id"] for item in result["items"]], ["first", "next"])
+        self.assertEqual(native.enqueue_calls, 0)
+
+    async def test_confirmed_native_enqueue_is_not_retried_after_read_failure(self):
+        adapter = native_queue.NativeQueue(lambda item: item["prompt"])
+        queue = self.make_queue(adapter)
+        adapter.list = AsyncMock(side_effect=[
+            [],
+            *(native_queue.NativeQueueError("temporary read failure")
+              for _ in native_queue._POLL_DELAYS),
+        ])
+        submit = AsyncMock(return_value=True)
+
+        with patch("native_queue.runner.queue", new=submit), \
+                patch("native_queue.asyncio.sleep", new=AsyncMock()):
+            item = message("next", "Next")
+            result = await queue.enqueue(SESSION_ID, item)
+            self.assertEqual(result, {"items": [], "isPaused": False})
+            await queue.enqueue(SESSION_ID, item)
+            submit.assert_awaited_once()
