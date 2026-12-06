@@ -21,7 +21,7 @@ const MAX_DRAFT_HEIGHT = 160;
 const METER_BARS = 20;
 
 export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision, notify, textSize, uiFont, keyboardSize, runOptions, activitySlotRef, useNativeFilePicker, isAddingContext, onOpenContext, onCloseContext }: {
-  chat: UseChat; onBrowser: () => void; draft: string; draftKey: string; setDraft: (value: string) => void; revision: number; notify: (text: string, kind?: 'error' | 'success') => void; textSize: number; uiFont: string; keyboardSize: 'closed' | 'normal' | 'compact'; runOptions?: RunOptions;
+  chat: UseChat; onBrowser: () => void; draft: string; draftKey: string; setDraft: (value: string | ((current: string) => string)) => void; revision: number; notify: (text: string, kind?: 'error' | 'success') => void; textSize: number; uiFont: string; keyboardSize: 'closed' | 'normal' | 'compact'; runOptions?: RunOptions;
   activitySlotRef: RefCallback<HTMLDivElement>;
   useNativeFilePicker: boolean;
   isAddingContext: boolean;
@@ -226,13 +226,15 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
     updateAttachments(draftKey, () => []);
     input.current?.blur();
     const accepted = shouldQueue ? await chat.queue(sentDraft, uploads, chat.isRunning && followUpBehavior === 'steer') : await chat.send(sentDraft, uploads, modelSelection.current, runOptions);
-    const shouldRestore = !accepted && sentRevision === revisionRef.current && draftKeyRef.current === draftKey;
+    const sameDraft = draftKeyRef.current === draftKey;
+    const shouldRestore = accepted === false && (runOptions?.mode !== 'incognito' || sameDraft && sentRevision === revisionRef.current);
     if (shouldRestore) {
       sentAttachments.forEach(attachment => { if (attachment.preview) submittedPreviewRevokesRef.current.delete(attachment.preview); });
       updateAttachments(draftKey, current => [...sentAttachments, ...current].slice(0, MAX_ATTACHMENTS));
       if (sentDraft) {
-        const restoredDraft = draftRef.current ? sentDraft + '\n\n' + draftRef.current : sentDraft;
-        draftRef.current = restoredDraft; setDraft(restoredDraft);
+        const restore = (current: string) => current ? sentDraft + '\n\n' + current : sentDraft;
+        if (sameDraft) draftRef.current = restore(draftRef.current);
+        setDraft(restore);
       }
       return;
     }

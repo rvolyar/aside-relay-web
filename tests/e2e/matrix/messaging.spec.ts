@@ -57,6 +57,12 @@ async function activate(control: Locator, isMobile: boolean) {
   else await control.click();
 }
 
+async function disableIdleWarmup(page: Page) {
+  // WebKit can cancel an intercepted warmup as Playwright replaces the document.
+  // Cache and page lifecycle tests exercise preloading separately.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'connection', { configurable: true, value: { saveData: true } }));
+}
+
 async function messageMenu(row: Locator, page: Page) {
   await row.press('Shift+F10');
   const menu = page.getByRole('menu', { name: 'Message options' });
@@ -70,6 +76,7 @@ test.describe('draft lifecycle', () => {
   const draftActions = ['reload', 'settings', 'switch', 'clear-and-reload', 'same-origin-reload'] as const;
   for (const scope of chatScopes) for (const action of draftActions) for (const [shape, content] of textCases) {
     test(`MSG-DRAFT/${scope}/${action}/${shape}`, async ({ page, mockAside }) => {
+      if (action === 'reload' || action === 'clear-and-reload' || action === 'same-origin-reload') await disableIdleWarmup(page);
       await openChat(page, scope);
       await expect(draft(page)).not.toBeFocused();
       await draft(page).fill(content);
@@ -116,6 +123,7 @@ test.describe('message delivery', () => {
   const deliveryActions = ['delayed-acceptance', 'duplicate-activation', 'failure-and-retry', 'failure-after-switch', 'reload-after-acceptance'] as const;
   for (const scope of chatScopes) for (const action of deliveryActions) for (const [shape, content] of textCases) {
     test(`MSG-SEND/${scope}/${action}/${shape}`, async ({ page, mockAside, isMobile }) => {
+      if (action === 'reload-after-acceptance') await disableIdleWarmup(page);
       const destination = scope === 'new' ? NEW_SESSION : SESSION_A;
       const useRest = action === 'failure-after-switch' && (shape === 'emoji' || shape === 'mixedScript');
       const httpDeliveries: { body: unknown; release: () => void }[] = [];

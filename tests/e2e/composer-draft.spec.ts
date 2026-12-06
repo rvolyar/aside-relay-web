@@ -2,6 +2,11 @@ import { test, expect, SESSION_A, SESSION_B } from './fixture';
 
 test.use({ serviceWorkers: 'block' });
 
+// Cache tests exercise idle warmups. These cases load whole documents to verify draft storage.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'connection', { configurable: true, value: { saveData: true } }));
+});
+
 test('reload and navigation keep separate drafts for each conversation', async ({ page }) => {
   const composer = page.getByRole('textbox', { name: 'Message' });
   await page.goto(`/c/${SESSION_A}`);

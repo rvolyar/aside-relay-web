@@ -46,6 +46,7 @@ const FOLLOWUP_REQUEST_TIMEOUT_MS = 60_000
 const RUN_REQUEST_RECOVERY_INTERVAL_MS = 750
 const RUN_REQUEST_RECOVERY_MAX_ATTEMPTS = 48
 const MAX_STALE_STREAM_KEYS = 128
+const MAX_QUEUE_RETRY_RECEIPTS = 64
 const HISTORY_PRELOAD_DELAY_MS = 400
 const MAX_PRELOAD_ATTEMPTS = 24
 const HISTORY_PRELOAD_COOLDOWN_MS = 60_000
@@ -69,10 +70,10 @@ const storeSessionSelection = (sessionId?: string) => {
 const getRouteSessionId = () => location.pathname.match(/^\/c\/([A-Za-z0-9_-]{1,64})\/?$/)?.[1]
 
 type PendingRequest = {
-  prompt: string
   sessionId?: string
   generation: number
-  resolve: (accepted: boolean) => void
+  incognito: boolean
+  resolve: (accepted: boolean | undefined) => void
 }
 
 type ActiveLiveAssistant = LiveAssistant & {
@@ -81,6 +82,8 @@ type ActiveLiveAssistant = LiveAssistant & {
 
 type QueueResponse = { items: QueuedMessage[]; isPaused: boolean }
 type QueueMutation = { id: string; sessionId?: string; generation: number; update: (state: QueueResponse) => QueueResponse }
+type QueueRequest = { controller: AbortController; preserveOnNavigation: boolean }
+type FollowupReceipt = { id: string; order: number; retryable: boolean }
 
 type SocketMessage = {
   op: string
@@ -284,16 +287,17 @@ export const useChat = (): UseChat => {
   const isUnmountedRef = useRef(false)
   const queueMutationRef = useRef<string | undefined>(undefined)
   const queueRevisionRef = useRef(0)
-  const queueRequestRef = useRef<AbortController | undefined>(undefined)
+  const queueRequestRef = useRef<QueueRequest | undefined>(undefined)
   const queueBaseRef = useRef<(QueueResponse & { sessionId?: string }) | undefined>(undefined)
   const queueMutationsRef = useRef<QueueMutation[]>([])
   const queueDeliveryRef = useRef<Promise<unknown>>(Promise.resolve())
-  const activeDeliveryRef = useRef<Promise<boolean> | undefined>(undefined)
+  const activeDeliveryRef = useRef<Promise<boolean | undefined> | undefined>(undefined)
   const sessionMutationsRef = useRef<{ key: string; id: string; settings: SessionSettings }[]>([])
   const sessionBasesRef = useRef(new Map<string, SessionSettings>())
   const sessionWritesRef = useRef(new Map<string, Promise<unknown>>())
   const deletingSessionsRef = useRef(new Set<string>())
-  const followupRequestRef = useRef<{ key: string; id: string } | undefined>(undefined)
+  const followupReceiptsRef = useRef(new Map<string, FollowupReceipt>())
+  const followupReceiptOrderRef = useRef(0)
   const heldQueueEditRef = useRef<{ sessionId: string; id: string } | undefined>(undefined)
 
   const rememberRetiredStream = useCallback((selectedSessionId: string, streamId: string) => {
@@ -455,11 +459,33 @@ export const useChat = (): UseChat => {
     historyPreloadRef.current = undefined
   }, [])
 
+  const detachActiveSend = useCallback(() => {
+    const active = activeSendRef.current
+    const pending = active ? pendingRequestsRef.current.get(active) : undefined
+    if (active && pending?.incognito) {
+      pending.resolve(undefined)
+      pendingRequestsRef.current.delete(active)
+    }
+    activeSendRef.current = undefined
+    activeDeliveryRef.current = undefined
+    setIsSending(false)
+  }, [])
+
+  const discardPendingReceipts = useCallback(() => {
+    // Undefined tells the composer not to restore drafts after an access change.
+    pendingRequestsRef.current.forEach(pending => pending.resolve(undefined))
+    pendingRequestsRef.current.clear()
+  }, [])
+
   const clearHistoryCache = useCallback(() => {
     historyAccessRevisionRef.current += 1
     openingHistoryRequestRef.current?.abort()
     olderMessageRequestRef.current?.abort()
     abortHistoryPreload()
+    discardPendingReceipts()
+    detachActiveSend()
+    followupReceiptsRef.current.clear()
+    queueRequestRef.current?.controller.abort()
     historiesRef.current.clear()
     attemptedPreloadsRef.current.clear()
     cacheableSessionRef.current = undefined
@@ -468,10 +494,14 @@ export const useChat = (): UseChat => {
     nextSeqRef.current = 0
     offsetRef.current = 0
     setMessages([])
+    setPendingPrompt(undefined)
+    pendingPromptRef.current = undefined
+    setPendingAttachments([])
+    pendingAttachmentsRef.current = []
     setHistoryPreview(undefined)
     setOlderMessageState(undefined)
     retireLiveAssistant()
-  }, [abortHistoryPreload, retireLiveAssistant])
+  }, [abortHistoryPreload, detachActiveSend, discardPendingReceipts, retireLiveAssistant])
 
   const rememberCurrentHistory = useCallback(() => {
     const id = sessionIdRef.current
@@ -668,13 +698,6 @@ export const useChat = (): UseChat => {
     await loadSessionPage("more")
   }, [loadSessionPage])
 
-  const cancelPendingRequests = useCallback(() => {
-    pendingRequestsRef.current.forEach((pending) => pending.resolve(false))
-    pendingRequestsRef.current.clear()
-    activeSendRef.current = undefined
-    setIsSending(false)
-  }, [])
-
   const openSession = useCallback(
     async (selectedSessionId: string, shouldNavigate = true, options?: { keepCurrentOnFailure: boolean; signal?: AbortSignal }) => {
       let snapshot: HistorySnapshot | undefined
@@ -707,8 +730,8 @@ export const useChat = (): UseChat => {
       const privateSession = sessionsRef.current.some(item => item.id === selectedSessionId && item.incognito)
       const preview = privateSession ? undefined : cachedHistory(historiesRef.current, selectedSessionId)
       releaseQueueEdit()
-      queueRequestRef.current?.abort()
-      cancelPendingRequests()
+      if (!queueRequestRef.current?.preserveOnNavigation) queueRequestRef.current?.controller.abort()
+      detachActiveSend()
       const previousSessionId = sessionIdRef.current
       if (previousSessionId && previousSessionId !== selectedSessionId) {
         sendSocket({ op: "unsub", sessionId: previousSessionId })
@@ -773,7 +796,7 @@ export const useChat = (): UseChat => {
         }
       }
     },
-    [abortHistoryPreload, cancelPendingRequests, clearHistoryCache, clearLiveAssistant, fetchMessages, pushToast,
+    [abortHistoryPreload, clearHistoryCache, clearLiveAssistant, detachActiveSend, fetchMessages, pushToast,
       releaseQueueEdit, rememberCurrentHistory, requestHistory, resetMessageHistory, sendSocket],
   )
 
@@ -834,9 +857,9 @@ export const useChat = (): UseChat => {
     openingHistoryRequestRef.current = undefined
     abortHistoryPreload()
     rememberCurrentHistory()
-    queueRequestRef.current?.abort()
+    if (!queueRequestRef.current?.preserveOnNavigation) queueRequestRef.current?.controller.abort()
     releaseQueueEdit()
-    cancelPendingRequests()
+    detachActiveSend()
     const previousSessionId = sessionIdRef.current
     if (previousSessionId) sendSocket({ op: "unsub", sessionId: previousSessionId })
     openGenerationRef.current += 1
@@ -857,45 +880,42 @@ export const useChat = (): UseChat => {
     offsetRef.current = 0
     storeSessionSelection()
     if (location.pathname !== "/") navigateRelay("/")
-  }, [abortHistoryPreload, cancelPendingRequests, clearLiveAssistant, releaseQueueEdit, rememberCurrentHistory, resetMessageHistory, sendSocket])
+  }, [abortHistoryPreload, clearLiveAssistant, detachActiveSend, releaseQueueEdit, rememberCurrentHistory, resetMessageHistory, sendSocket])
 
   const settlePendingRequest = useCallback(
     (requestId: string, accepted: boolean, error?: string) => {
       const pending = pendingRequestsRef.current.get(requestId)
       if (!pending) return undefined
       pendingRequestsRef.current.delete(requestId)
-      if (activeSendRef.current === requestId) activeSendRef.current = undefined
-      pending.resolve(accepted)
-      setIsSending(pendingRequestsRef.current.size > 0)
-      if (!accepted) {
-        setPendingPrompt(undefined)
-        pendingPromptRef.current = undefined
-        setPendingAttachments([])
-        pendingAttachmentsRef.current = []
-        pushToast(error ? formatRequestError({ message: error }) : "The message couldn't be sent.")
+      if (activeSendRef.current === requestId) {
+        detachActiveSend()
+        if (!accepted) {
+          setPendingPrompt(undefined)
+          pendingPromptRef.current = undefined
+          setPendingAttachments([])
+          pendingAttachmentsRef.current = []
+        }
       }
+      pending.resolve(accepted)
+      if (!accepted) pushToast(error ? formatRequestError({ message: error }) : "The message couldn't be sent.")
       return pending
     },
-    [pushToast],
+    [detachActiveSend, pushToast],
   )
 
   const acceptRun = useCallback(
     (requestId: string, acceptedSessionId: string, runId: string) => {
       const pending = pendingRequestsRef.current.get(requestId)
-      if (
-        !pending ||
-        pending.generation !== openGenerationRef.current ||
-        pending.sessionId !== sessionIdRef.current
-      ) {
-        return
-      }
+      if (!pending || pending.sessionId && pending.sessionId !== acceptedSessionId) return
+      const isCurrent = activeSendRef.current === requestId &&
+        pending.generation === openGenerationRef.current && pending.sessionId === sessionIdRef.current
       const accepted = settlePendingRequest(requestId, true)
       if (!accepted) return
       activeRunIdsRef.current.set(acceptedSessionId, runId)
       setRunningSessionIds((current) =>
         current.includes(acceptedSessionId) ? current : [...current, acceptedSessionId],
       )
-      if (!accepted.sessionId && sessionIdRef.current === undefined) {
+      if (isCurrent && !accepted.sessionId) {
         const generation = ++openGenerationRef.current
         sessionIdRef.current = acceptedSessionId
         setSessionId(acceptedSessionId)
@@ -924,14 +944,7 @@ export const useChat = (): UseChat => {
       recoveringRequestIdsRef.current.add(requestId)
       try {
         for (let attempt = 0; attempt < RUN_REQUEST_RECOVERY_MAX_ATTEMPTS; attempt += 1) {
-          const pending = pendingRequestsRef.current.get(requestId)
-          if (
-            !pending ||
-            pending.generation !== openGenerationRef.current ||
-            pending.sessionId !== sessionIdRef.current
-          ) {
-            return
-          }
+          if (!pendingRequestsRef.current.has(requestId)) return
           try {
             const result = await api(
               `/api/run-requests/${encodeURIComponent(requestId)}`, parseRunRequest,
@@ -1351,6 +1364,8 @@ export const useChat = (): UseChat => {
       const selectedSessionId = sessionIdRef.current
       if (activeSendRef.current) return false
       const generation = openGenerationRef.current
+      const accessRevision = historyAccessRevisionRef.current
+      const incognito = options?.mode === "incognito" || sessionsRef.current.some(session => session.id === selectedSessionId && session.incognito)
       const requestId = createRequestId()
       activeSendRef.current = requestId
       const payloadAttachments = attachments.map(({ id, name }) => ({ id, name }))
@@ -1371,11 +1386,11 @@ export const useChat = (): UseChat => {
 
       async function deliver() {
         if (socket?.readyState === WebSocket.OPEN) {
-          return new Promise<boolean>((resolve) => {
+          return new Promise<boolean | undefined>((resolve) => {
             pendingRequestsRef.current.set(requestId, {
-              prompt,
               sessionId: selectedSessionId,
               generation,
+              incognito,
               resolve,
             })
             socket.send(
@@ -1401,12 +1416,10 @@ export const useChat = (): UseChat => {
             method: "POST",
             body: JSON.stringify({ prompt: text, attachments: payloadAttachments, ...modelOptions, ...runOptions }),
           })
-          if (
-            activeSendRef.current !== requestId ||
-            generation !== openGenerationRef.current ||
-            sessionIdRef.current !== selectedSessionId
-          ) {
-            return false
+          if (!hasCurrentAccess()) return undefined
+          if (!isActiveDelivery()) {
+            if (!incognito) void refreshSessions()
+            return true
           }
           if (!selectedSessionId) {
             sessionIdRef.current = result.sessionId
@@ -1423,11 +1436,8 @@ export const useChat = (): UseChat => {
           void refreshSessions()
           return true
         } catch (error) {
-          if (
-            activeSendRef.current === requestId &&
-            generation === openGenerationRef.current &&
-            sessionIdRef.current === selectedSessionId
-          ) {
+          if (!hasCurrentAccess() || incognito && !isActiveDelivery()) return undefined
+          if (isActiveDelivery()) {
             setPendingPrompt(undefined)
             pendingPromptRef.current = undefined
             setPendingAttachments([])
@@ -1442,16 +1452,25 @@ export const useChat = (): UseChat => {
           }
         }
       }
+      function hasCurrentAccess() {
+        return !isUnmountedRef.current && accessRevision === historyAccessRevisionRef.current
+      }
+      function isActiveDelivery() {
+        return activeSendRef.current === requestId &&
+          generation === openGenerationRef.current && sessionIdRef.current === selectedSessionId
+      }
     },
     [api, bindStartingQueue, pushToast, refreshSessions, subscribe],
   )
 
-  const mutateQueue = useCallback(({ suffix, method, body, update }: {
+  const mutateQueue = useCallback(({ suffix, method, body, update, onEnqueue }: {
     suffix: string; method: string; body?: object; update: (state: QueueResponse) => QueueResponse;
+    onEnqueue?: (sessionId: string) => void;
   }) => {
     const selectedSessionId = sessionIdRef.current
     if (!selectedSessionId && !activeSendRef.current) return Promise.resolve(false)
     const generation = openGenerationRef.current
+    const accessRevision = historyAccessRevisionRef.current
     const mutationId = createRequestId()
     const mutation = { id: mutationId, sessionId: selectedSessionId, generation, update }
     queueMutationsRef.current.push(mutation)
@@ -1463,17 +1482,22 @@ export const useChat = (): UseChat => {
     const delivery = queueDeliveryRef.current.then(async () => {
       let selectedSessionId = mutation.sessionId
       let generation = mutation.generation
+      let queuedRequest: QueueRequest | undefined
       try {
         if (startingRun && !await startingRun) throw new Error("The response could not start. Try sending this message again.")
         selectedSessionId = mutation.sessionId
         generation = mutation.generation
-        if (!selectedSessionId || isUnmountedRef.current || generation !== openGenerationRef.current || selectedSessionId !== sessionIdRef.current) return false
+        if (!selectedSessionId || isUnmountedRef.current || accessRevision !== historyAccessRevisionRef.current ||
+            generation !== openGenerationRef.current || selectedSessionId !== sessionIdRef.current) return false
+        onEnqueue?.(selectedSessionId)
         const controller = new AbortController()
-        queueRequestRef.current = controller
+        queuedRequest = { controller, preserveOnNavigation: !!onEnqueue }
+        queueRequestRef.current = queuedRequest
         const response = await request(`/api/sessions/${encodeURIComponent(selectedSessionId)}/${suffix}`, {
           method, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(FOLLOWUP_REQUEST_TIMEOUT_MS)]),
         })
         const result = parseQueueResponse(await response.json())
+        if (accessRevision !== historyAccessRevisionRef.current) return false
         if (!isUnmountedRef.current && generation === openGenerationRef.current && selectedSessionId === sessionIdRef.current) {
           queueBaseRef.current = { ...result, sessionId: selectedSessionId }
           const steeredItemId = suffix.match(/^followups\/([^/]+)\/steer$/)?.[1]
@@ -1489,11 +1513,13 @@ export const useChat = (): UseChat => {
         }
         return true
       } catch (error) {
-        if (!isUnmountedRef.current && generation === openGenerationRef.current && selectedSessionId === sessionIdRef.current) {
+        if (!isUnmountedRef.current && accessRevision === historyAccessRevisionRef.current &&
+            generation === openGenerationRef.current && selectedSessionId === sessionIdRef.current) {
           pushToast(`Couldn't update the message. ${getErrorMessage(error)}`)
         }
         return false
       } finally {
+        if (queueRequestRef.current === queuedRequest) queueRequestRef.current = undefined
         queueMutationsRef.current = queueMutationsRef.current.filter(mutation => mutation.id !== mutationId)
         queueMutationRef.current = queueMutationsRef.current.at(-1)?.id
         queueRevisionRef.current += 1
@@ -1509,17 +1535,42 @@ export const useChat = (): UseChat => {
   }, [fetchMessages, publishQueue, pushToast, refreshQueue, request])
 
   const queue = useCallback(async (prompt: string, attachments: UploadAttachment[] = [], shouldSteer = false) => {
-    if (!prompt.trim() && attachments.length === 0) return false
+    const text = prompt.trim()
+    if (!text && attachments.length === 0) return false
+    const accessRevision = historyAccessRevisionRef.current
+    const launchGeneration = openGenerationRef.current
     const payloadAttachments = attachments.map(({ id, name }) => ({ id, name }))
-    const key = JSON.stringify({ sessionId: sessionIdRef.current, prompt, attachments: payloadAttachments, shouldSteer })
-    if (followupRequestRef.current?.key !== key) followupRequestRef.current = { key, id: createRequestId() }
-    const id = followupRequestRef.current.id
-    followupRequestRef.current = undefined
-    const accepted = await mutateQueue({
-      suffix: "followups", method: "POST", body: { id, prompt: prompt.trim(), attachments: payloadAttachments, delivery: shouldSteer ? "steer" : "queue" },
-      update: state => ({ ...state, items: [...state.items.filter(item => item.id !== id), { id, prompt: prompt.trim(), attachments, status: "queued" }] }),
+    const keyFor = (sessionId?: string) => JSON.stringify({
+      scope: sessionId ?? launchGeneration, prompt: text, attachments: payloadAttachments, shouldSteer,
     })
-    if (!accepted) followupRequestRef.current = { key: JSON.stringify({ sessionId: sessionIdRef.current, prompt, attachments: payloadAttachments, shouldSteer }), id }
+    const receipts = followupReceiptsRef.current
+    let key = keyFor(sessionIdRef.current)
+    const previous = receipts.get(key)
+    const id = previous?.retryable ? previous.id : createRequestId()
+    const receipt = { id, order: ++followupReceiptOrderRef.current, retryable: false }
+    receipts.set(key, receipt)
+    const accepted = await mutateQueue({
+      suffix: "followups", method: "POST", body: { id, prompt: text, attachments: payloadAttachments, delivery: shouldSteer ? "steer" : "queue" },
+      update: state => ({ ...state, items: [...state.items.filter(item => item.id !== id), { id, prompt: text, attachments, status: "queued" }] }),
+      onEnqueue: sessionId => {
+        const actualKey = keyFor(sessionId)
+        if (actualKey === key) return
+        if (receipts.get(key) === receipt) receipts.delete(key)
+        key = actualKey
+        if ((receipts.get(key)?.order ?? 0) < receipt.order) receipts.set(key, receipt)
+      },
+    })
+    if (isUnmountedRef.current || accessRevision !== historyAccessRevisionRef.current) return undefined
+    if (receipts.get(key) === receipt) {
+      if (accepted) receipts.delete(key)
+      else {
+        receipt.retryable = true
+        for (const [oldKey, oldReceipt] of receipts) {
+          if (receipts.size <= MAX_QUEUE_RETRY_RECEIPTS) break
+          if (oldReceipt.retryable) receipts.delete(oldKey)
+        }
+      }
+    }
     return accepted
   }, [mutateQueue])
 
@@ -1827,7 +1878,8 @@ export const useChat = (): UseChat => {
       historiesRef.current.clear()
       olderMessageRequestRef.current?.abort()
       olderMessageRequestRef.current = undefined
-      queueRequestRef.current?.abort()
+      queueRequestRef.current?.controller.abort()
+      followupReceiptsRef.current.clear()
       window.clearTimeout(reconnectTimerRef.current)
       reconnectTimerRef.current = undefined
       window.clearTimeout(socketProbeTimerRef.current)
@@ -1836,10 +1888,9 @@ export const useChat = (): UseChat => {
       const socket = socketRef.current
       socketRef.current = undefined
       socket?.close()
-      pendingRequestsRef.current.forEach((pending) => pending.resolve(false))
-      pendingRequestsRef.current.clear()
+      discardPendingReceipts()
     }
-  }, [abortHistoryPreload, connectSocket, loadSessionPage, restoreSavedSession, storeToken])
+  }, [abortHistoryPreload, connectSocket, discardPendingReceipts, loadSessionPage, restoreSavedSession, storeToken])
 
   useEffect(() => {
     window.addEventListener("pagehide", releaseQueueEdit)
