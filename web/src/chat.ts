@@ -1956,6 +1956,7 @@ export const useChat = (): UseChat => {
     let timer: number | undefined
     let idle: number | undefined
     let disposed = false
+    let pageHidden = false
 
     function stop() {
       window.clearTimeout(timer)
@@ -1964,7 +1965,7 @@ export const useChat = (): UseChat => {
     }
 
     function schedule() {
-      if (disposed || !canPreloadHistory()) return
+      if (disposed || pageHidden || !canPreloadHistory()) return
       window.clearTimeout(timer)
       timer = window.setTimeout(() => {
         if (!canPreloadHistory() || disposed) return
@@ -1974,7 +1975,7 @@ export const useChat = (): UseChat => {
     }
 
     function preload() {
-      if (disposed || !canPreloadHistory() || openingHistoryRequestRef.current || historyPreloadRef.current) return
+      if (disposed || pageHidden || !canPreloadHistory() || openingHistoryRequestRef.current || historyPreloadRef.current) return
       const threshold = Date.now() - HISTORY_PRELOAD_COOLDOWN_MS
       const id = ids.find(candidate => candidate !== sessionIdRef.current &&
         (attemptedPreloadsRef.current.get(candidate) ?? 0) < threshold &&
@@ -2007,9 +2008,19 @@ export const useChat = (): UseChat => {
       if (canPreloadHistory()) schedule()
       else stop()
     }
+    function stopForPageHide() {
+      pageHidden = true
+      stop()
+    }
+    function resumeForPageShow() {
+      pageHidden = false
+      schedule()
+    }
     document.addEventListener("visibilitychange", connectionChanged)
     window.addEventListener("online", connectionChanged)
     window.addEventListener("offline", connectionChanged)
+    window.addEventListener("pagehide", stopForPageHide)
+    window.addEventListener("pageshow", resumeForPageShow)
     schedule()
     return () => {
       disposed = true
@@ -2017,6 +2028,8 @@ export const useChat = (): UseChat => {
       document.removeEventListener("visibilitychange", connectionChanged)
       window.removeEventListener("online", connectionChanged)
       window.removeEventListener("offline", connectionChanged)
+      window.removeEventListener("pagehide", stopForPageHide)
+      window.removeEventListener("pageshow", resumeForPageShow)
     }
   }, [abortHistoryPreload, authError, historyPreview, isConnected, isCurrentSessionRunning, isOpening,
     isReady, isSending, preloadIds, requestHistory])

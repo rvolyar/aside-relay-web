@@ -100,10 +100,21 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
   useEffect(() => {
     const area = input.current; if (!area) return;
     let width = area.clientWidth;
-    const observer = new ResizeObserver(() => { if (area.clientWidth !== width) { width = area.clientWidth; resizeInput(); } });
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      if (area.clientWidth === width) return;
+      width = area.clientWidth;
+      cancelAnimationFrame(frame);
+      // Changing the observed textarea's height in this callback causes a WebKit layout loop.
+      frame = requestAnimationFrame(resizeInput);
+    });
     observer.observe(area);
     document.fonts.addEventListener('loadingdone', resizeInput);
-    return () => { observer.disconnect(); document.fonts.removeEventListener('loadingdone', resizeInput); };
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      document.fonts.removeEventListener('loadingdone', resizeInput);
+    };
   }, [isExpanded, draftHeightLimit, isDictating]);
   const hasIncompleteUpload = attachments.some(attachment => !attachment.upload);
   const hasFailedUpload = attachments.some(attachment => attachment.hasError);
@@ -350,7 +361,10 @@ function AttachmentItem({ attachment, onPreviewUnmount, onRemove }: { attachment
   return <motion.div layout {...stylex.props(styles.attachment)} initial={{ opacity: 0, scale: .86, y: 8 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: .84, y: -6 }} transition={{ duration: .18, ease: [0.22, 1, 0.36, 1] }}>
     {attachment.preview ? <img src={attachment.preview} alt={attachment.name} {...stylex.props(styles.thumbnail)} /> : <div {...stylex.props(styles.fileAttachment)}><FileIcon size={25} aria-hidden="true" /><span {...stylex.props(styles.fileName)}>{attachment.name}</span></div>}
     {!attachment.upload && <span role="status" aria-label={attachment.name + (attachment.hasError ? ' failed to upload' : ' uploading')} {...stylex.props(styles.uploadState)}>{attachment.hasError ? 'Failed' : 'Uploading…'}</span>}
-    <motion.button type="button" {...stylex.props(styles.remove)} whileTap={{ scale: .86 }} aria-label={'Remove ' + attachment.name} onClick={onRemove}><X size={14} strokeWidth={2} /></motion.button>
+    <motion.button type="button" {...stylex.props(styles.remove)} whileTap={{ scale: .86 }} aria-label={'Remove ' + attachment.name} onMouseDown={event => {
+      // Keep the composer from moving when releasing a pressed attachment button.
+      if (event.button === 0 && document.activeElement?.id === 'draft') event.preventDefault();
+    }} onClick={onRemove}><X size={14} strokeWidth={2} /></motion.button>
   </motion.div>;
 }
 
