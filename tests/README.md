@@ -30,6 +30,7 @@ daemon is required. `ASIDE_TEST_PYTHON` can select another Python executable.
 | `npm run build` | TypeScript and production compiler pipeline | React Compiler, StyleX, lazy chunks, production assets |
 | `npm run test:smoke` | Product identity, production boot and reconnect recovery | Built JavaScript in JSDOM; no browser layout engine |
 | `npm run test:e2e` | User journeys and layout | Built application in Chromium and iPhone-sized WebKit; stateful synthetic HTTP/WebSocket backend |
+| `npm run test:matrix` | Extended interaction and failure audit | 1,000 named scenarios in each browser; report rejects missing or skipped executions |
 | `npm run test:repeat` | Browser repeatability | Runs every browser scenario three times, with retries disabled |
 
 `test:smoke`, `test:e2e`, and `test:repeat` require a current production build.
@@ -37,6 +38,10 @@ daemon is required. `ASIDE_TEST_PYTHON` can select another Python executable.
 Browser failures save screenshots, traces, and an HTML report under
 `output/playwright/`; CI uploads that folder on failure. Inspect a trace with
 `npx playwright show-trace <trace.zip>`.
+
+The extended matrix runs separately after `npm run build` and writes its
+counted results to `output/playwright/matrix/results.json`. It uses the same
+synthetic backend and does not require a live Aside account.
 
 ## Benchmark mobile web
 

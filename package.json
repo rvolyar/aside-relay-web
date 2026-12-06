@@ -13,6 +13,7 @@
     "test:smoke": "node tests/boot.test.mjs",
     "benchmark:mobile": "node --experimental-transform-types tests/performance/mobile.mjs",
     "test:e2e": "tsc -p tsconfig.tests.json && playwright test",
+    "test:matrix": "tsc -p tsconfig.tests.json && node tests/matrix-check.mjs",
     "test:repeat": "playwright test --repeat-each=3"
   },
   "dependencies": {

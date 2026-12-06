@@ -2,6 +2,7 @@ import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
   testDir: './tests/e2e',
+  testIgnore: '**/matrix/**',
   fullyParallel: false,
   workers: 1,
   retries: 0,
