@@ -487,6 +487,7 @@ def _can_recover_browser_start(run: Run) -> bool:
         return False
     detail = "\n".join(line for line in _strip_ansi(run.output).lower().splitlines()
                        if not line.startswith("aside cli ")).strip()
+    detail = detail.removeprefix("✗").lstrip()
     return ((detail.startswith("aside browser profile for account ") and
              "is not connected to the daemon." in detail) or
             detail == "chrome extension not connected for the requested browser profile" or

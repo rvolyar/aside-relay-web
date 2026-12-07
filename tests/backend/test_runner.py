@@ -1,4 +1,5 @@
 """Boundary tests for runner options and native session creation."""
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from tests.backend import support
@@ -131,6 +132,25 @@ class RunnerTests(support.IsolatedBackendTest):
 
         selected = await runner._native_model(model="aside/instant", effort="off", speed="fast", provider=None)
         self.assertEqual(selected, {"provider": "aside", "modelId": "instant", "thinkingLevel": "off", "speed": "standard"})
+
+    async def test_start_reopens_profile_after_cli_disconnect_with_failure_marker(self):
+        failed = SimpleNamespace(
+            session_id=None, running=False, exit_code=1, stream_snapshot=None,
+            output="\x1b[31m✗\x1b[0m Aside Browser profile for account u0 "
+                   '("Profile 0") is not connected to the daemon. '
+                   "Make sure that profile is running.",
+        )
+        accepted = SimpleNamespace(session_id=SESSION_ID)
+        start = AsyncMock(side_effect=[failed, accepted])
+        reopen = AsyncMock(return_value=True)
+        with patch("runner._start_run", new=start), \
+                patch("runner._reopen_browser_profile", new=reopen), \
+                patch("runner.asyncio.sleep", new=AsyncMock()):
+            result = await runner.start_run("Hello")
+
+        reopen.assert_awaited_once()
+        self.assertIs(result, accepted)
+        self.assertEqual(start.await_count, 2)
 
     async def test_browser_binding_reopens_once_then_retries(self):
         binding = {"accountId": 0, "profileId": "Profile 0"}
