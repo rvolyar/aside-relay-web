@@ -39,6 +39,7 @@ import followups
 import transcribe
 import uploads
 import runner
+import session_search
 import sessions
 import web_push
 import native_sessions
@@ -263,6 +264,7 @@ async def _startup() -> None:
     _http = httpx.AsyncClient()
     followup_queue.start()
     asyncio.create_task(_warm_mcp())
+    asyncio.create_task(session_search.warm())
     log.info("%s up on %s:%s (auth=%s)", config.APP_NAME,
              config.HOST, config.PORT, "on" if config.BEARER else "OFF")
 

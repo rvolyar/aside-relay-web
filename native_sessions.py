@@ -11,7 +11,9 @@ from typing import Literal
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import JSONResponse
 
+import session_search
 import sessions
 from daemon import ACCOUNT_ID, daemon
 
@@ -79,16 +81,22 @@ async def list_native_sessions(
     if status and any(item not in {"idle", "running", "suspended", "interrupted", "errored"}
                       for item in status):
         raise HTTPException(400, "Invalid status filter.")
+    order = "desc" if sort == "newest" else "asc"
+    if q and (query := q.strip()):
+        result = await session_search.search(
+            query=query, archived=archived, parent=parent, order=order, limit=limit, cursor=cursor,
+            project_ids=project_id, include_unassigned=no_project, statuses=status,
+        )
+        return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
     return await sessions.native_session_previews(
         limit=limit,
         cursor=cursor,
-        q=q.strip() if q and q.strip() else None,
         archived=archived,
         parent=parent,
         project_ids=project_id,
         include_no_project=no_project,
         statuses=status,
-        order="desc" if sort == "newest" else "asc",
+        order=order,
     )
 
 

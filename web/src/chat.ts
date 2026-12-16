@@ -198,7 +198,6 @@ export const useChat = (): UseChat => {
   const hasRefreshedSocketAuthRef = useRef(false)
   const tokenSaveRevisionRef = useRef(0)
   const sessionIdRef = useRef<string | undefined>(undefined)
-  const searchQueryRef = useRef("")
   const nextSeqRef = useRef(0)
   const offsetRef = useRef(0)
   const pendingDraftRef = useRef<PendingDraft | undefined>(undefined)
@@ -568,7 +567,6 @@ export const useChat = (): UseChat => {
       const generation = ++listGenerationRef.current
       setIsLoadingSessions(true)
       const params = new URLSearchParams({ limit: String(PAGE_SIZE) })
-      if (searchQueryRef.current.trim()) params.set("q", searchQueryRef.current.trim())
       try {
         const result = await api(`/api/sessions?${params}`, parseSessionsResponse, { cache: "no-store", signal })
         if (signal?.aborted || generation !== listGenerationRef.current || isUnmountedRef.current) return
@@ -1652,15 +1650,7 @@ export const useChat = (): UseChat => {
     finally { setStoppingSessionId(current => current === selectedSessionId ? undefined : current) }
   }, [api, pushToast, refreshQueue, retireLiveAssistant, stoppingSessionId])
 
-  const setSearchQuery = useCallback(
-    (query: string) => {
-      searchQueryRef.current = query
-      setSearchQueryState(query)
-      setHasMore(false)
-      void loadSessionPage("reset")
-    },
-    [loadSessionPage],
-  )
+  const setSearchQuery = setSearchQueryState
 
   const clearRecoveredDraft = useCallback(() => {
     setRecoveredDraft(undefined)

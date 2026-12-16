@@ -3,7 +3,7 @@ import { APP_NAME } from './brand';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import { Virtuoso } from 'react-virtuoso';
-import { ArrowDownUp, AtSign, Check, ChevronDown, ChevronRight, Ellipsis, EyeOff, Grid2X2, List, Pin, Plus, Search, Settings2, X } from 'lucide-react';
+import { Archive, ArrowDownUp, AtSign, Check, ChevronDown, ChevronRight, Ellipsis, EyeOff, Grid2X2, List, Pin, Plus, Search, Settings2, X } from 'lucide-react';
 import type { ChatSession, UseChat } from './types';
 import type { SessionMenuTarget } from './SessionMenu';
 import { tokens } from './tokens.stylex';
@@ -29,13 +29,13 @@ const STATUS_FILTERS = [
 type Project = ReturnType<typeof parseProjects>[number];
 const NO_PROJECTS: Project[] = [];
 type SidebarQuery = {
-  view: 'active' | 'archived';
+  scope: 'exclude' | 'include' | 'only';
   sort: 'newest' | 'oldest';
   projectIds: readonly (string | null)[];
   statuses: readonly string[];
   query: string;
 };
-type SidebarSession = ChatSession & { archived?: boolean; projectId?: string; statusLabel?: string; suspensionKind?: string };
+type SidebarSession = ChatSession & { archived?: boolean; projectId?: string; statusLabel?: string; suspensionKind?: string; searchSnippet?: string[] };
 type SidebarRow = { kind: 'heading'; key: string; title: string } | { kind: 'session'; session: SidebarSession } | { kind: 'more' };
 
 // Keep metadata available between drawer opens so the visible rows can be laid out immediately.
@@ -111,6 +111,7 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
   const [isLoadingMoreNative, setLoadingMoreNative] = useState(false);
   const [nativeError, setNativeError] = useState(false);
   const [refreshRevision, setRefreshRevision] = useState(0);
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const chatSessionsRef = useRef(chat.sessions);
   const nativeSessionsRef = useRef(nativeSessions);
   const nativeQueryRef = useRef('');
@@ -118,12 +119,19 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
   const loadMoreControllerRef = useRef<AbortController | undefined>(undefined);
   chatSessionsRef.current = chat.sessions;
   nativeSessionsRef.current = nativeSessions;
-  const activeQuery = JSON.stringify([view, sort, projectIds, statuses, chat.searchQuery.trim(), isShowingAll]);
+  const query = chat.searchQuery.trim();
+  const isSearching = !!query;
+  const scope = view === 'archived' ? 'only' : isSearching && !isShowingAll ? 'include' : 'exclude';
+  const activeQuery = JSON.stringify([scope, sort, projectIds, statuses, query, isShowingAll]);
   activeQueryRef.current = activeQuery;
-  const isExpanded = isShowingAll || !!chat.searchQuery.trim();
+  const isExpanded = isShowingAll || isSearching;
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(query), 140);
+    return () => window.clearTimeout(timer);
+  }, [query]);
   const pinnedSessions = chat.sessions.filter(session => !session.archived && session.isPinned);
   const recentSessions = chat.sessions.filter(session => !session.archived && !session.isPinned);
-  const chatSessionsRevision = chat.sessions.map(session => `${session.id}:${session.status}:${Number(session.unread)}:${session.mtime}`).join('|');
+  const chatSessionsRevision = isSearching ? '' : chat.sessions.map(session => `${session.id}:${session.status}:${Number(session.unread)}:${session.mtime}`).join('|');
   const loadNative = useCallback(async (signal: AbortSignal) => {
     if (!isExpanded) return;
     setLoadingNative(true); setNativeError(false);
@@ -134,7 +142,7 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
       let cursor = 0; let next: number | null = 0; const items: SidebarSession[] = [];
       while (next != null && items.length < targetCount) {
         const limit = Math.min(200, targetCount - items.length);
-        const response = await chat.request(nativeSessionsUrl({ view, sort, projectIds, statuses, query: chat.searchQuery, cursor, limit }), { cache: 'no-store', signal });
+        const response = await chat.request(nativeSessionsUrl({ scope, sort, projectIds, statuses, query, cursor, limit }), { cache: 'no-store', signal });
         const result = readNativePage(await response.json(), view === 'archived');
         items.push(...result.items);
         next = result.nextCursor;
@@ -151,7 +159,7 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
       setResolvedQuery(queryKey);
     } catch {
       if (signal.aborted || activeQueryRef.current !== activeQuery) return;
-      const canUseFallback = view === 'active' && !projectIds.length && !statuses.length && !chat.searchQuery.trim();
+      const canUseFallback = view === 'active' && !projectIds.length && !statuses.length && !isSearching;
       setNativeError(!canUseFallback);
       setNativeSessions(canUseFallback ? chatSessionsRef.current : []);
       setNextCursor(null);
@@ -159,8 +167,8 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
     } finally {
       if (!signal.aborted && activeQueryRef.current === activeQuery) setLoadingNative(false);
     }
-  }, [activeQuery, chat.pendingSessionSettings, chat.request, chat.searchQuery, chatSessionsRevision, isExpanded, projectIds, refreshRevision, sort, statuses, view]);
-  useAutoRefresh(loadNative, NATIVE_REFRESH_INTERVAL_MS, isExpanded);
+  }, [activeQuery, chat.pendingSessionSettings, chat.request, chatSessionsRevision, isExpanded, isSearching, projectIds, query, refreshRevision, scope, sort, statuses, view]);
+  useAutoRefresh(loadNative, isSearching ? 15_000 : NATIVE_REFRESH_INTERVAL_MS, isExpanded && (!isSearching || query === debouncedQuery));
   useEffect(() => {
     loadMoreControllerRef.current?.abort();
     loadMoreControllerRef.current = undefined;
@@ -182,9 +190,9 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
   const isCurrentQuery = resolvedQuery === activeQuery;
   const isLoadingRecent = isDrawer && !isExpanded && metadata.isLoading;
   const currentSessions = isLoadingRecent ? [] : isExpanded
-    ? (isCurrentQuery ? nativeSessions.filter(session => !!session.archived === (view === 'archived')) : [])
+    ? (isCurrentQuery ? nativeSessions.filter(session => scope === 'include' || !!session.archived === (scope === 'only')) : [])
     : [...pinnedSessions, ...recentSessions.slice(0, recentLimit)];
-  const visibleSessions = currentSessions.filter(session => showPinned || !session.isPinned || session.unread);
+  const visibleSessions = currentSessions.filter(session => isSearching || showPinned || !session.isPinned || session.unread);
   const press = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout> } | undefined>(undefined);
   const hasLongPressed = useRef(false);
   useEffect(() => cancelPress, []);
@@ -197,7 +205,7 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
     loadMoreControllerRef.current = controller;
     setLoadingMoreNative(true);
     try {
-      const response = await chat.request(nativeSessionsUrl({ view, sort, projectIds, statuses, query: chat.searchQuery, cursor: nextCursor, limit: NATIVE_PAGE_SIZE }), { cache: 'no-store', signal: controller.signal });
+      const response = await chat.request(nativeSessionsUrl({ scope, sort, projectIds, statuses, query, cursor: nextCursor, limit: NATIVE_PAGE_SIZE }), { cache: 'no-store', signal: controller.signal });
       const result = readNativePage(await response.json(), view === 'archived');
       if (controller.signal.aborted || activeQueryRef.current !== queryKey) return;
       setNativeSessions(current => [...current, ...result.items.filter(item => !current.some(existing => existing.id === item.id)).map(item => ({ ...item, ...chat.pendingSessionSettings(item.id) }))]);
@@ -216,7 +224,9 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
     const session = visibleSessions.find(session => session.id === anchor?.dataset.sessionId);
     return anchor && session ? { id: session.id, title: session.title, anchor, archived: session.archived, projectId: session.projectId, unread: session.unread, status: session.status } : undefined;
   }
-  const rows = projectRows(visibleSessions, projects, sort, view === 'active');
+  const rows: SidebarRow[] = isSearching
+    ? visibleSessions.map(session => ({ kind: 'session', session }))
+    : projectRows(visibleSessions, projects, sort, view === 'active');
   if (isExpanded && isCurrentQuery && (nextCursor != null || isLoadingMoreNative)) rows.push({ kind: 'more' });
   const useSimpleList = !!isDrawer && !isExpanded && rows.length > 0 && rows.length <= SHORT_RECENT_LIST_LIMIT;
 
@@ -228,7 +238,12 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
     const isRunning = session.status === 'running' || session.id === chat.sessionId && chat.isRunning;
     const needsAttention = !!session.suspensionKind || session.status === 'suspended' || session.status === 'waiting';
     return <div {...stylex.props(styles.session, layout === 'card' && styles.card, session.id === chat.sessionId && styles.selected)}>
-      <button data-session-id={session.id} {...stylex.props(styles.sessionButton, layout === 'card' && styles.cardButton)} title={session.statusLabel ? `${session.title || 'Untitled conversation'} · ${session.statusLabel}` : session.title || 'Untitled conversation'} aria-current={session.id === chat.sessionId ? 'page' : undefined} aria-description={hasDraft ? 'Unsent draft' : undefined} onClick={() => onOpen(session.id)}><span {...stylex.props(styles.sessionCopy)}><span {...stylex.props(styles.sessionTitle)}>{session.title || 'Untitled conversation'}</span>{layout === 'card' && session.statusLabel && <span {...stylex.props(styles.statusLabel)}>{session.statusLabel}</span>}</span>{hasDraft && <span aria-hidden="true" {...stylex.props(styles.draftBadge)}>Draft</span>}{session.isPinned && <Pin {...stylex.props(styles.pin)} size={13} strokeWidth={ICON_STROKE} aria-label="Pinned" />}{isRunning ? <span {...stylex.props(styles.status)} role="img" aria-label="Running"><span {...stylex.props(styles.spinner)} aria-hidden="true" /></span> : needsAttention ? <span {...stylex.props(styles.status)} role="img" aria-label={session.statusLabel || 'Needs attention'}><span {...stylex.props(styles.attention)} /></span> : session.status === 'errored' ? <span {...stylex.props(styles.status)} role="img" aria-label={session.statusLabel || 'Task failed'}><span {...stylex.props(styles.failed)} /></span> : session.unread && session.id !== chat.sessionId ? <span {...stylex.props(styles.status)} role="img" aria-label="Unread"><span {...stylex.props(styles.indicator)} /></span> : undefined}</button>
+      <button data-session-id={session.id} {...stylex.props(styles.sessionButton, layout === 'card' && styles.cardButton)} title={session.statusLabel ? `${session.title || 'Untitled conversation'} · ${session.statusLabel}` : session.title || 'Untitled conversation'} aria-current={session.id === chat.sessionId ? 'page' : undefined} aria-description={hasDraft ? 'Unsent draft' : undefined} onClick={() => onOpen(session.id)}><span {...stylex.props(styles.sessionCopy)}><span {...stylex.props(styles.sessionTitle)}>{session.title || 'Untitled conversation'}</span>
+        {isSearching && session.searchSnippet?.length ? <span {...stylex.props(styles.searchSnippet)} dir="auto">
+          {session.searchSnippet.map((text, index) => index % 2
+            ? <mark key={index} {...stylex.props(styles.searchMatch)}>{text}</mark>
+            : <Fragment key={index}>{text}</Fragment>)}
+        </span> : layout === 'card' && session.statusLabel && <span {...stylex.props(styles.statusLabel)}>{session.statusLabel}</span>}</span>{isSearching && session.archived && <Archive size={14} {...stylex.props(styles.archiveIcon)} role="img" aria-label="Archived chat" />}{hasDraft && <span aria-hidden="true" {...stylex.props(styles.draftBadge)}>Draft</span>}{session.isPinned && <Pin {...stylex.props(styles.pin)} size={13} strokeWidth={ICON_STROKE} aria-label="Pinned" />}{isRunning ? <span {...stylex.props(styles.status)} role="img" aria-label="Running"><span {...stylex.props(styles.spinner)} aria-hidden="true" /></span> : needsAttention ? <span {...stylex.props(styles.status)} role="img" aria-label={session.statusLabel || 'Needs attention'}><span {...stylex.props(styles.attention)} /></span> : session.status === 'errored' ? <span {...stylex.props(styles.status)} role="img" aria-label={session.statusLabel || 'Task failed'}><span {...stylex.props(styles.failed)} /></span> : session.unread && session.id !== chat.sessionId ? <span {...stylex.props(styles.status)} role="img" aria-label="Unread"><span {...stylex.props(styles.indicator)} /></span> : undefined}</button>
       <button type="button" {...stylex.props(styles.options)} aria-label={'Options for ' + (session.title || 'conversation')} aria-haspopup="menu" onClick={event => onMenu({ id: session.id, title: session.title, anchor: event.currentTarget, archived: session.archived, projectId: session.projectId, unread: session.unread, status: session.status })}><Ellipsis size={17} strokeWidth={ICON_STROKE} aria-hidden="true" /></button>
     </div>;
   }
@@ -258,7 +273,7 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
   }}>
     <div {...stylex.props(styles.top)}><span {...stylex.props(styles.brand)}><img src="/icons/mark.svg" width={24} height={24} alt="" aria-hidden="true" />{APP_NAME}</span>{isDrawer && <IconButton haptic label="Close conversations" onClick={onClose}><X size={22} strokeWidth={ICON_STROKE} /></IconButton>}</div>
     <div {...stylex.props(styles.newChatRow)}><HapticPress grow><button {...stylex.props(styles.newChat)} onClick={onNew}><Plus size={20} strokeWidth={ICON_STROKE} />New chat</button></HapticPress>{onNewIncognito && <HapticPress><button type="button" aria-label="New incognito chat" {...stylex.props(styles.incognito)} onClick={onNewIncognito}><EyeOff size={17} strokeWidth={ICON_STROKE} aria-hidden="true" />Incognito</button></HapticPress>}</div>
-    <div {...stylex.props(styles.search)}><Search size={17} strokeWidth={ICON_STROKE} /><input aria-label="Search conversations" placeholder="Search" value={chat.searchQuery} onChange={event => chat.setSearchQuery(event.target.value)} {...stylex.props(styles.searchInput)} />{chat.searchQuery && <button {...stylex.props(styles.clear)} aria-label="Clear search" onClick={() => chat.setSearchQuery('')}><X size={16} /></button>}</div>
+    <div {...stylex.props(styles.search)}><Search size={17} strokeWidth={ICON_STROKE} aria-hidden="true" /><input inputMode="search" enterKeyHint="search" maxLength={300} aria-label="Search conversations" placeholder="Search chats and messages" value={chat.searchQuery} onChange={event => chat.setSearchQuery(event.target.value)} {...stylex.props(styles.searchInput)} />{chat.searchQuery && <button {...stylex.props(styles.clear)} aria-label="Clear search" onClick={() => chat.setSearchQuery('')}><X size={16} /></button>}</div>
     {isShowingAll && <div {...stylex.props(styles.controls)}>
       <div {...stylex.props(styles.segment)}><button type="button" aria-pressed={view === 'active'} {...stylex.props(styles.control, view === 'active' && styles.activeControl)} onClick={() => setView('active')}>Chats</button><button type="button" aria-pressed={view === 'archived'} {...stylex.props(styles.control, view === 'archived' && styles.activeControl)} onClick={() => setView('archived')}><span>Archive</span></button></div>
       <IconButton label={sort === 'newest' ? 'Newest first' : 'Oldest first'} onClick={() => setSort(current => current === 'newest' ? 'oldest' : 'newest')}><ArrowDownUp size={17} strokeWidth={ICON_STROKE} /></IconButton>
@@ -291,7 +306,7 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
       {useSimpleList ? <div {...stylex.props(styles.recentScroller)}>
         {rows.map(row => <Fragment key={rowKey(row)}>{renderRow(row)}</Fragment>)}
       </div> : rows.length > 0 &&
-        <Virtuoso data={rows} initialItemCount={12} defaultItemHeight={layout === 'card' ? 76 : 50} increaseViewportBy={150}
+        <Virtuoso data={rows} initialItemCount={12} defaultItemHeight={isSearching || layout === 'card' ? 76 : 50} increaseViewportBy={150}
           style={{ height: '100%' }} computeItemKey={(_, row) => rowKey(row)} itemContent={(_, row) => renderRow(row)} />}
       {!rows.length && <p role="status" {...stylex.props(styles.empty)}>{isLoadingRecent || isExpanded && (isLoadingNative || !isCurrentQuery) ? 'Loading conversations…' : nativeError ? 'Could not load conversations.' : chat.isLoadingSessions ? 'Loading conversations…' : chat.authError ? 'Connect in Settings to see your conversations.' : chat.searchQuery || projectIds.length || statuses.length ? 'No matching conversations' : view === 'archived' ? 'No archived conversations.' : 'Your conversations will appear here.'}</p>}
     </div>
@@ -368,8 +383,8 @@ function FilterMenu<T extends string | null>({ anchor, label, allLabel, options,
   </PopoverMenu>;
 }
 
-function nativeSessionsUrl({ view, sort, projectIds, statuses, query, cursor, limit }: SidebarQuery & { cursor: number; limit: number }) {
-  const params = new URLSearchParams({ limit: String(limit), cursor: String(cursor), archived: view === 'archived' ? 'only' : 'exclude', parent: 'root', sort });
+function nativeSessionsUrl({ scope, sort, projectIds, statuses, query, cursor, limit }: SidebarQuery & { cursor: number; limit: number }) {
+  const params = new URLSearchParams({ limit: String(limit), cursor: String(cursor), archived: scope, parent: 'root', sort });
   if (query.trim()) params.set('q', query.trim());
   for (const id of projectIds) {
     if (id === null) params.set('noProject', 'true');
@@ -390,7 +405,8 @@ function readNativePage(value: unknown, isArchived: boolean) {
     const updatedAt = stringValue(item.updatedAt) || new Date(0).toISOString();
     const seconds = dateSeconds(item.mtime ?? updatedAt);
     const status = stringValue(item.status) || 'idle';
-    return [{ id, title: stringValue(item.title) || 'Untitled conversation', status, unread: Boolean(item.unread), isPinned: Boolean(item.pinned ?? item.isPinned), updatedAt, mtime: seconds, preview: stringValue(item.preview), lastPrompt: stringValue(item.lastPrompt), bytes: 0, hasLog: true, archived: isArchived, projectId: stringValue(item.projectId) || undefined, statusLabel: stringValue(item.statusLabel) || statusLabel(status), suspensionKind: stringValue(item.suspensionKind) || undefined }];
+    const searchSnippet = Array.isArray(item.searchSnippet) ? item.searchSnippet.map(stringValue) : undefined;
+    return [{ id, title: stringValue(item.title) || 'Untitled conversation', status, unread: Boolean(item.unread), isPinned: Boolean(item.pinned ?? item.isPinned), updatedAt, mtime: seconds, preview: stringValue(item.preview), lastPrompt: stringValue(item.lastPrompt), bytes: 0, hasLog: true, archived: item.archived === true || isArchived, projectId: stringValue(item.projectId) || undefined, statusLabel: stringValue(item.statusLabel) || statusLabel(status), suspensionKind: stringValue(item.suspensionKind) || undefined, searchSnippet }];
   });
   const cursor = value.nextCursor;
   return { items, nextCursor: typeof cursor === 'number' && Number.isSafeInteger(cursor) && cursor >= 0 ? cursor : null };
@@ -449,6 +465,9 @@ const styles = stylex.create({
   sessionCopy: { display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, flex: 1 },
   sessionTitle: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
   statusLabel: { fontSize: '0.6875rem', color: tokens.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+  searchSnippet: { display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden', overflowWrap: 'anywhere', color: tokens.muted, fontSize: '0.75rem', lineHeight: 1.35 },
+  searchMatch: { color: tokens.text, backgroundColor: 'transparent', fontWeight: 700 },
+  archiveIcon: { flexShrink: 0, color: tokens.muted },
   options: { display: 'flex', alignItems: 'center', justifyContent: 'center', width: 36, height: 44, flexShrink: 0, borderWidth: 0, backgroundColor: 'transparent', color: tokens.muted },
   pin: { color: tokens.primary, flexShrink: 0 },
   status: { display: 'flex', alignItems: 'center', justifyContent: 'center', width: 14, height: 14, flexShrink: 0 },

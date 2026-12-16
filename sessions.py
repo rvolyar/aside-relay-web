@@ -492,14 +492,13 @@ def _session_state(item: dict) -> dict:
 
 
 async def native_session_previews(*, limit: int = 50, cursor: int = 0,
-                                  q: str | None = None,
                                   archived: str = "exclude",
                                   parent: str = "root",
                                   project_ids: list[str] | None = None,
                                   statuses: list[str] | None = None,
                                   order: str = "desc",
                                   include_no_project: bool = False) -> dict:
-    """Aside's native session index, including full-history search and filters."""
+    """Aside's native session index and filters."""
     value = {
         "accountId": ACCOUNT_ID,
         "limit": limit,
@@ -511,8 +510,6 @@ async def native_session_previews(*, limit: int = 50, cursor: int = 0,
         "routines": "exclude",
         "coders": "exclude",
     }
-    if q:
-        value["q"] = q
     if project_ids and not include_no_project:
         value["projectIds"] = project_ids
     if statuses:

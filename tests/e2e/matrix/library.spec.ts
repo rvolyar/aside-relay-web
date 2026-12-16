@@ -195,14 +195,14 @@ test.describe('library search', () => {
       await search.fill(term.query);
       await expect.poll(() => nativeCalls(mockAside).some(params =>
         params.get('q') === term.query.trim()
-        && params.get('archived') === (scope === 'archive' ? 'only' : 'exclude')
+        && params.get('archived') === (scope === 'recent' ? 'include' : scope === 'archive' ? 'only' : 'exclude')
         && (scope !== 'project' || params.get('projectId') === A)
         && (scope !== 'status' || params.get('status') === 'running'))).toBe(true);
       if ('empty' in term) {
         await expect(sidebar.getByText('No matching conversations', { exact: true })).toBeVisible();
         await expectRows(sidebar, []);
       } else {
-        const expected = scope === 'archive' ? [4] : scope === 'project' ? [1, 2] : scope === 'status' ? [2, 3] : [1, 2, 3];
+        const expected = scope === 'recent' ? [1, 2, 3, 4] : scope === 'archive' ? [4] : scope === 'project' ? [1, 2] : scope === 'status' ? [2, 3] : [1, 2, 3];
         await expectRows(sidebar, expected.map(index => entries[index].id));
         for (const index of expected) await expect(row(sidebar, entries[index].id)).toHaveText(entries[index].title);
       }

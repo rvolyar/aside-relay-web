@@ -59,7 +59,7 @@ class NativeSessionContractTests(support.IsolatedBackendTest):
         self.native_call.side_effect = dispatch
         return calls
 
-    async def test_list_filters_search_cursor_pin_and_projects_contract(self):
+    async def test_list_filters_cursor_pin_and_projects_contract(self):
         preview = {
             "id": SESSION_ID,
             "title": "Pinned result",
@@ -78,7 +78,7 @@ class NativeSessionContractTests(support.IsolatedBackendTest):
             response = await client.get(
                 "/api/native/sessions",
                 params=[
-                    ("limit", "17"), ("cursor", "34"), ("q", " historical text "),
+                    ("limit", "17"), ("cursor", "34"),
                     ("archived", "only"), ("parent", "all"),
                     ("projectId", "project-one"), ("projectId", "project-two"),
                     ("status", "running"), ("status", "suspended"), ("sort", "oldest"),
@@ -105,7 +105,6 @@ class NativeSessionContractTests(support.IsolatedBackendTest):
                 "ephemeral": "exclude",
                 "routines": "exclude",
                 "coders": "exclude",
-                "q": "historical text",
                 "projectIds": ["project-one", "project-two"],
                 "statuses": ["running", "suspended"],
             },
