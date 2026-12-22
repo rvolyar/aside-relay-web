@@ -127,6 +127,7 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
   const canSendDictation = canSend && (!chat.isSending || shouldQueue);
   const followUpAction = shouldQueue ? chat.isRunning && followUpBehavior === 'steer' ? 'Steer' : 'Queue' : undefined;
   const submitLabel = followUpAction ? followUpAction + ' message' : chat.isSending ? 'Starting response' : 'Send message';
+  const dictationSubmitLabel = 'Transcribe and ' + (followUpAction?.toLowerCase() ?? 'send');
   function flushPreviewRevokes() { pendingPreviewRevokesRef.current.splice(0).forEach(preview => URL.revokeObjectURL(preview)); }
   const markSubmittedPreviewUnmounted = useCallback((preview: string) => {
     const pending = submittedPreviewRevokesRef.current.get(preview);
@@ -314,7 +315,7 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
         {dictationState.phase === 'recording' ? <>
           <RecordingMeter startedAt={dictationState.startedAt} analyser={dictationState.analyser} />
           <IconButton haptic label="Stop recording" title="Stop recording and add to draft" style={{ width: 38, height: 38 }} onClick={() => dictation.stop()}><Square size={13} fill="currentColor" aria-hidden="true" /></IconButton>
-          <HapticPress rounded disabled={!canSendDictation}><motion.button type="button" aria-label="Transcribe and send" title="Transcribe and send" disabled={!canSendDictation} {...stylex.props(styles.send)} whileTap={shouldReduceMotion ? undefined : { scale: .88 }} onClick={() => dictation.stop(transcriptHandler({ draftKey, revision, send: { draft: draftRef.current, attachments: attachmentDraftsRef.current.get(draftKey) } }))}><ArrowUp size={22} strokeWidth={2.2} aria-hidden="true" /></motion.button></HapticPress>
+          <HapticPress rounded disabled={!canSendDictation}><motion.button type="button" aria-label={dictationSubmitLabel} title={dictationSubmitLabel} disabled={!canSendDictation} {...stylex.props(styles.send)} whileTap={shouldReduceMotion ? undefined : { scale: .88 }} onClick={() => dictation.stop(transcriptHandler({ draftKey, revision, send: { draft: draftRef.current, attachments: attachmentDraftsRef.current.get(draftKey) } }))}><ArrowUp size={22} strokeWidth={2.2} aria-hidden="true" /></motion.button></HapticPress>
         </> : <span role="status" {...stylex.props(styles.dictationStatus)}>{dictationState.phase === 'starting' ? 'Waiting for microphone…' : 'Transcribing…'}</span>}
       </div> : <div {...stylex.props(styles.submitActions)}>
         {dictation.isAvailable && <IconButton haptic={startDictation} ref={micButton} label="Start dictation" aria-describedby={dictationState?.phase === 'error' ? 'dictation-error' : undefined} style={{ width: 38, height: 38 }} onClick={event => startDictation(event.detail === 0)}><Mic size={21} strokeWidth={ICON_STROKE} aria-hidden="true" /></IconButton>}

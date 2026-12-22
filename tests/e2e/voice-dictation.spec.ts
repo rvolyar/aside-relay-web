@@ -144,14 +144,21 @@ test('an edit made while transcribing is kept for review', async ({ page, mockAs
   expect(deliveries(mockAside.socketMessages)).toHaveLength(0);
 });
 
-test('arrow queues the transcript when Aside is already replying', async ({ page, mockAside }, testInfo) => {
+test('arrow queues a dictated follow-up that can be steered in one tap', async ({ page, mockAside }, testInfo) => {
   mockAside.running.add(SESSION_A);
   mockAside.sessions[0].status = 'running';
   await prepare(page, route => route.fulfill({ json: { text: 'A spoken follow-up.' } }));
   await press(page.getByRole('button', { name: 'Start dictation' }), testInfo);
-  await press(page.getByRole('button', { name: 'Transcribe and send' }), testInfo);
-  await expect(page.getByRole('article', { name: 'Queued message 1' })).toContainText('A spoken follow-up.');
-  expect(mockAside.calls.filter(call => call.method === 'POST' && call.path === `/api/sessions/${SESSION_A}/followups`)).toHaveLength(1);
+  await press(page.getByRole('button', { name: 'Transcribe and queue' }), testInfo);
+  const queued = page.getByRole('article', { name: 'Queued message 1' });
+  await expect(queued).toContainText('A spoken follow-up.');
+  const path = `/api/sessions/${SESSION_A}/followups`;
+  const posts = mockAside.calls.filter(call => call.method === 'POST' && call.path === path);
+  expect(posts).toHaveLength(1);
+  expect(posts[0].body).toMatchObject({ prompt: 'A spoken follow-up.', delivery: 'queue' });
+  await press(queued.getByRole('button', { name: 'Steer now', exact: true }), testInfo);
+  await expect(queued).toHaveCount(0);
+  expect(mockAside.calls.filter(call => call.method === 'POST' && call.path.startsWith(`${path}/`) && call.path.endsWith('/steer'))).toHaveLength(1);
   expect(deliveries(mockAside.socketMessages)).toHaveLength(0);
 });
 

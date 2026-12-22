@@ -7,11 +7,13 @@ test.beforeEach(async ({ page, mockAside }) => {
   await expect(page.getByRole('status', { name: 'Working' })).toBeVisible();
 });
 
-test('queued follow-up can be edited and steered without losing optimistic state', async ({ page, mockAside }) => {
+test('typed follow-up can be edited and steered in one tap', async ({ page, mockAside, isMobile }) => {
   const releaseEnqueue = mockAside.holdNextRequest('POST', `/api/sessions/${SESSION_A}/followups`);
   const composer = page.getByRole('textbox', { name: 'Message' });
   await composer.fill('Queued follow-up');
-  await page.getByRole('button', { name: 'Queue message' }).click();
+  const queue = page.getByRole('button', { name: 'Queue message' });
+  if (isMobile) await queue.tap();
+  else await queue.click();
   const queued = page.getByRole('article', { name: 'Queued message 1' });
   try { await expect(queued).toContainText('Queued follow-up'); }
   finally { releaseEnqueue(); }
@@ -26,12 +28,15 @@ test('queued follow-up can be edited and steered without losing optimistic state
   await expect(queued).toContainText('Edited follow-up');
 
   const releaseSteer = mockAside.holdNextRequest('POST', /\/api\/sessions\/[^/]+\/followups\/[^/]+\/steer$/);
-  await queued.getByRole('button', { name: 'Options for queued message 1' }).click();
-  await page.getByRole('menuitem', { name: 'Steer instead' }).click();
-  try { await expect(queued).toContainText('Sending…'); }
-  finally { releaseSteer(); }
+  const steer = queued.getByRole('button', { name: 'Steer now', exact: true });
+  try {
+    if (isMobile) await steer.tap();
+    else await steer.click();
+    await expect(queued).toContainText('Sending…');
+    await expect(steer).toBeDisabled();
+  } finally { releaseSteer(); }
   await expect(queued).toHaveCount(0);
-  expect(mockAside.calls.some(call => call.method === 'POST' && /\/followups\/[^/]+\/steer$/.test(call.path))).toBe(true);
+  expect(mockAside.calls.filter(call => call.method === 'POST' && /\/followups\/[^/]+\/steer$/.test(call.path))).toHaveLength(1);
 });
 
 test('steer preference changes submission delivery and queued messages can be canceled', async ({ page, mockAside }, testInfo) => {

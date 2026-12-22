@@ -309,7 +309,7 @@ test.describe('follow-up queue', () => {
       } else if (action === 'steer') {
         const hold = mockAside.holdNextRequest('POST', `${itemPath}/steer`);
         try {
-          await (await openOptions()).getByRole('menuitem', { name: 'Steer instead' }).click();
+          await activate(queued.getByRole('button', { name: 'Steer now', exact: true }), isMobile);
           await expect(queued).toContainText('Sending…');
         } finally {
           hold();

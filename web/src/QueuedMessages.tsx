@@ -6,6 +6,7 @@ import type { QueuedMessage, UseChat } from './types';
 import { tokens } from './tokens.stylex';
 import { ICON_STROKE } from './ui';
 import { Button } from './Button';
+import { HapticPress } from './haptics';
 
 const MENU_MARGIN = 8;
 const MENU_WIDTH = 268;
@@ -21,6 +22,7 @@ export function QueuedBubble({ message, index, chat, isEditing, isAnotherEditing
   const editRevisionRef = useRef(0);
   const isBusy = isActing || message.status === 'sending' || isAnotherEditing;
   const isHeldElsewhere = message.isEditing && !isEditing;
+  const areActionsDisabled = isBusy || isHeldElsewhere || isEditing;
   const label = `Queued message ${index + 1}`;
 
   useEffect(() => { if (isEditing) inputRef.current?.focus({ preventScroll: true }); }, [isEditing]);
@@ -80,8 +82,15 @@ export function QueuedBubble({ message, index, chat, isEditing, isAnotherEditing
   }
 
   return <motion.article aria-label={label} {...stylex.props(styles.message)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .16 }}>
-    <div {...stylex.props(styles.meta)}><ListEnd size={17} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>{message.status === 'sending' ? 'Sending…' : isEditing || isHeldElsewhere ? 'Editing…' : message.status === 'error' ? 'Not sent' : 'Queued'}</span>
-      <button ref={triggerRef} type="button" aria-label={`Options for ${label.toLowerCase()}`} aria-haspopup="menu" aria-expanded={isMenuOpen} aria-controls={menuId} disabled={isBusy || !!isHeldElsewhere || isEditing} {...stylex.props(styles.menuTrigger)} onClick={openMenu}><Ellipsis size={20} strokeWidth={ICON_STROKE} aria-hidden="true" /></button>
+    <div {...stylex.props(styles.meta)}>
+      <ListEnd size={17} strokeWidth={ICON_STROKE} aria-hidden="true" />
+      <span role="status">{message.status === 'sending' ? 'Sending…' : isEditing || isHeldElsewhere ? 'Editing…' : message.status === 'error' ? 'Not sent' : 'Queued'}</span>
+      <HapticPress disabled={areActionsDisabled} rounded>
+        <button type="button" disabled={areActionsDisabled} {...stylex.props(styles.steerButton)} onClick={() => { void runAction('steer'); }}>
+          <CornerDownRight size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />{chat.isRunning ? 'Steer now' : 'Send now'}
+        </button>
+      </HapticPress>
+      <button ref={triggerRef} type="button" aria-label={`Options for ${label.toLowerCase()}`} aria-haspopup="menu" aria-expanded={isMenuOpen} aria-controls={menuId} disabled={areActionsDisabled} {...stylex.props(styles.menuTrigger)} onClick={openMenu}><Ellipsis size={20} strokeWidth={ICON_STROKE} aria-hidden="true" /></button>
     </div>
     <div {...stylex.props(styles.bubble, isEditing && styles.editBubble)}>
       {message.attachments.length > 0 && <div {...stylex.props(styles.attachments)}>{message.attachments.map(attachment => attachment.mime.startsWith('image/') ? <img key={attachment.id} src={attachment.url} alt={attachment.name} {...stylex.props(styles.image)} /> : <a key={attachment.id} href={attachment.url} target="_blank" rel="noopener noreferrer" {...stylex.props(styles.file)}><FileText size={20} strokeWidth={ICON_STROKE} aria-hidden="true" /><span>{attachment.name}</span></a>)}</div>}
@@ -97,7 +106,6 @@ export function QueuedBubble({ message, index, chat, isEditing, isAnotherEditing
     }}>
       <p {...stylex.props(styles.menuTitle)}>{message.prompt || 'Attached images'}</p>
       <button type="button" role="menuitem" disabled={isBusy || !!isHeldElsewhere} {...stylex.props(styles.menuItem)} onClick={() => { void runAction('edit'); }}><Pencil size={20} strokeWidth={ICON_STROKE} aria-hidden="true" />Edit message</button>
-      <button type="button" role="menuitem" disabled={isBusy || !!isHeldElsewhere} {...stylex.props(styles.menuItem)} onClick={() => { void runAction('steer'); }}><CornerDownRight size={20} strokeWidth={ICON_STROKE} aria-hidden="true" />{chat.isRunning ? 'Steer instead' : 'Send now'}</button>
       <button type="button" role="menuitem" disabled={isBusy} {...stylex.props(styles.menuItem, styles.danger)} onClick={() => { void runAction('delete'); }}><Trash2 size={20} strokeWidth={ICON_STROKE} aria-hidden="true" />Cancel message</button>
     </div>
   </motion.article>;
@@ -106,6 +114,7 @@ export function QueuedBubble({ message, index, chat, isEditing, isAnotherEditing
 const styles = stylex.create({
   message: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', alignSelf: 'flex-end', minWidth: 0, maxWidth: '88%', gap: 8 },
   meta: { display: 'flex', alignItems: 'center', gap: 6, color: tokens.muted, fontSize: '0.8125rem', paddingRight: 3 },
+  steerButton: { display: 'inline-flex', alignItems: 'center', gap: 5, minHeight: 44, flexShrink: 0, padding: '0 8px', borderWidth: 0, borderRadius: 12, fontSize: 'inherit', fontWeight: 600, whiteSpace: 'nowrap', color: tokens.text, backgroundColor: { default: 'transparent', ':hover:enabled': tokens.hover }, opacity: { default: 1, ':disabled': 0.45 } },
   menuTrigger: { display: 'grid', placeItems: 'center', width: 32, height: 32, borderWidth: 0, borderRadius: 12, padding: 0, color: tokens.muted, backgroundColor: { default: 'transparent', ':hover': tokens.hover } },
   bubble: { backgroundColor: tokens.bubble, borderRadius: 24, padding: '12px 18px', minWidth: 0, maxWidth: '100%', fontSize: '1rem', lineHeight: 1.55, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },
   editBubble: { width: 'min(540px, 100%)' },

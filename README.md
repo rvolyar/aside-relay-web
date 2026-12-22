@@ -186,8 +186,9 @@ Click any image to view it at full size.
   file attachments. Browse conversation outputs and project files, preview
   documents and source, and rename or delete files within the permitted roots.
 - Model, provider, and reasoning-effort selection.
-- Follow-up queue with **Edit message**, **Steer instead**, and **Cancel message**.
-  It shares Aside's native queue and follows its queue/steer preference.
+- Follow-up queue with a **Steer now** button on each queued message while Aside
+  is replying. Use the three-dot menu to edit or cancel the message.
+  Relay shares Aside's native queue and follows its queue/steer preference.
   Stopping a response pauses its queue until resumed.
 - Message menus offer copy, edit sent messages, branch, quote into the composer,
   start a side chat, and jump to an earlier turn. Long-press opens the menu on
@@ -234,7 +235,7 @@ Click any image to view it at full size.
 | Change colors, fonts or text size | Drawer → Settings → Appearance |
 | Browse older chats or archived chats | Drawer → Show all; choose Chats or Archive, then filter by project or status |
 | Pin, rename, mark unread, archive or share | Header → Session options, or long-press a conversation in the drawer |
-| Edit, steer or cancel a queued follow-up | Send while a response runs, then open the queued message's three-dot menu |
+| Edit, steer or cancel a queued follow-up | Tap **Steer now** on the message, or open its three-dot menu to edit or cancel it |
 | Change the model or reasoning effort | Focus the composer → model chip |
 | Inspect an agent or task | Agents or tasks chip above the composer |
 | Inspect a tool call | Expand its activity summary; Technical details shows its inputs and output |
@@ -1390,7 +1391,7 @@ an HTTP 200 from the UI or `/api/health` as the entire test.
 | Login | Settings → Connect loads history and establishes a `/ws` connection; proxy sees status 101 |
 | New conversation | One tap sends the draft, clears it, creates a chat, and streams the response |
 | Continue and restore | A follow-up reaches the same conversation; reload or `/c/<session>` restores it |
-| Queue and steer | During a run, another message queues; its menu can edit, cancel, or steer it immediately |
+| Queue and steer | Queue a typed or dictated follow-up during a run. **Steer now** moves it into the current response. |
 | Browser | Agent opens a public test page; title, sheet, and PiP preview update; “Open in your browser” opens the URL |
 | Content | Code stays within its block; an HTML visual renders; uploaded image opens and can zoom/pan |
 | History controls | Pin and rename survive reload; drawer sorts unpinned chats by latest activity |
