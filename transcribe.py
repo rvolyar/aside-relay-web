@@ -14,14 +14,18 @@ import httpx
 
 import config
 
-MAX_AUDIO_BYTES = 6 * 1024 * 1024
-MAX_AUDIO_SECONDS = 60
+MAX_AUDIO_MIB = 24
+MAX_AUDIO_BYTES = MAX_AUDIO_MIB * 1024 * 1024
+MAX_AUDIO_MINUTES = 10
+MAX_AUDIO_SECONDS = MAX_AUDIO_MINUTES * 60
 SAMPLE_RATE = 16_000
 SAMPLE_WIDTH = 2
 MAX_PCM_BYTES = MAX_AUDIO_SECONDS * SAMPLE_RATE * SAMPLE_WIDTH
-UPLOAD_TIMEOUT = 20.0
-CONVERT_TIMEOUT = 8.0
-INFERENCE_TIMEOUT = 40.0
+# Allow the browser's stop event and encoder to finish, then trim to the recording limit.
+MAX_DECODED_SAMPLES = (MAX_AUDIO_SECONDS + 2) * SAMPLE_RATE
+UPLOAD_TIMEOUT = 90.0
+CONVERT_TIMEOUT = 20.0
+INFERENCE_TIMEOUT = 180.0
 _audio_formats = {
     "audio/mp4": "mov",
     "video/mp4": "mov",
@@ -84,7 +88,7 @@ async def _read_audio(chunks: AsyncIterable[bytes]) -> bytearray:
         async with asyncio.timeout(UPLOAD_TIMEOUT):
             async for chunk in chunks:
                 if len(audio) + len(chunk) > MAX_AUDIO_BYTES:
-                    raise TranscriptionError(413, "Recording exceeds the 6 MB limit.")
+                    raise TranscriptionError(413, f"Recording exceeds the {MAX_AUDIO_MIB} MiB limit.")
                 audio.extend(chunk)
     except TimeoutError as exc:
         raise TranscriptionError(408, "Uploading the recording took too long. Try a shorter recording.") from exc
@@ -102,7 +106,7 @@ async def _normalize(ffmpeg: str, audio: bytearray, demuxer: str) -> bytes:
             "-max_alloc", str(32 * 1024 * 1024), "-protocol_whitelist", "pipe",
             "-f", demuxer, "-threads", "1", "-i", "pipe:0", "-map", "0:a:0",
             "-vn", "-sn", "-dn", "-filter_threads", "1",
-            "-af", f"aresample={SAMPLE_RATE},atrim=end_sample={SAMPLE_RATE * MAX_AUDIO_SECONDS + 1}",
+            "-af", f"aresample={SAMPLE_RATE},atrim=end_sample={MAX_DECODED_SAMPLES + 1}",
             "-ac", "1", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1",
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         )
@@ -122,8 +126,9 @@ async def _normalize(ffmpeg: str, audio: bytearray, demuxer: str) -> bytes:
         raise TranscriptionError(504, "Audio conversion took too long. Try a shorter recording.") from exc
     if process.returncode or not pcm:
         raise TranscriptionError(415, "Could not read the recording. Try recording again.")
-    if len(pcm) > MAX_PCM_BYTES:
-        raise TranscriptionError(413, "Recording exceeds the 60-second limit.")
+    if len(pcm) > MAX_DECODED_SAMPLES * SAMPLE_WIDTH:
+        raise TranscriptionError(413, f"Recording exceeds the {MAX_AUDIO_MINUTES}-minute limit.")
+    pcm = pcm[:MAX_PCM_BYTES]
     if not pcm.strip(b"\0"):
         return b""
 

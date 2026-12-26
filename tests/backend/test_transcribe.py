@@ -108,14 +108,24 @@ class DictationTest(support.IsolatedBackendTest):
                     self.assertEqual((wav.getnchannels(), wav.getsampwidth(), wav.getframerate()), (1, 2, 16_000))
                     self.assertGreater(wav.getnframes(), 7_500)
 
-        def wav_bytes(seconds):
+        def wav_bytes(seconds, sample=b"\0\0"):
             buffer = io.BytesIO()
             with wave.open(buffer, "wb") as wav:
                 wav.setparams((1, 2, 16_000, 0, "NONE", "not compressed"))
-                wav.writeframes(b"\0\0" * int(16_000 * seconds))
+                wav.writeframes(sample * int(16_000 * seconds))
             return bytearray(buffer.getvalue())
 
         self.assertEqual(await transcribe._normalize(ffmpeg, wav_bytes(0.2), "wav"), b"")
+        for duration in (600, 601):
+            with self.subTest(duration=duration):
+                recording = await transcribe._read_audio(_one_chunk(wav_bytes(duration, b"\0\1")))
+                result = await transcribe._normalize(ffmpeg, recording, "wav")
+                with wave.open(io.BytesIO(result), "rb") as wav:
+                    self.assertEqual(wav.getnframes(), 600 * 16_000)
         with self.assertRaises(transcribe.TranscriptionError) as caught:
-            await transcribe._normalize(ffmpeg, wav_bytes(61), "wav")
+            await transcribe._normalize(ffmpeg, wav_bytes(603), "wav")
         self.assertEqual(caught.exception.status, 413)
+
+
+async def _one_chunk(data):
+    yield bytes(data)

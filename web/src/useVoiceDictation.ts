@@ -2,10 +2,10 @@ import { isRecord } from "./responses"
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { UseChat } from './types';
 
-// Leave room for encoder padding before the server's 60-second limit.
-const MAX_RECORDING_MS = 58_000;
-const MAX_RECORDING_BYTES = 6 * 1024 * 1024;
-const TRANSCRIPTION_TIMEOUT_MS = 60_000;
+const MAX_RECORDING_MS = 10 * 60_000;
+const MAX_RECORDING_BYTES = 24 * 1024 * 1024;
+// Allow the server's upload, conversion, and inference timeouts to elapse.
+const TRANSCRIPTION_TIMEOUT_MS = 5 * 60_000;
 const MIME_TYPES = ['audio/webm;codecs=opus', 'audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg'];
 const INTERRUPTED = 'Recording was interrupted. Try again.';
 
@@ -23,6 +23,7 @@ type Capture = {
   recorder?: MediaRecorder;
   audio?: AudioContext;
   timer?: number;
+  wakeLock?: WakeLockSentinel;
 };
 
 export function useVoiceDictation(request: UseChat['request'], isConnected: boolean, isOpening: boolean, draftKey: string, revision: number) {
@@ -129,6 +130,7 @@ export function useVoiceDictation(request: UseChat['request'], isConnected: bool
       const startedAt = performance.now();
       capture.phase = 'recording';
       capture.timer = window.setTimeout(() => finish(capture), MAX_RECORDING_MS);
+      void keepScreenAwake(capture);
       setState({ phase: 'recording', startedAt, analyser: createAnalyser(capture.audio, stream) });
     } catch (error) {
       const name = error instanceof Error ? error.name : '';
@@ -184,8 +186,19 @@ function createAnalyser(audio: AudioContext | undefined, stream: MediaStream) {
   } catch { return undefined; }
 }
 
+async function keepScreenAwake(capture: Capture) {
+  try {
+    const lock = await navigator.wakeLock?.request('screen');
+    if (!lock) return;
+    if (capture.phase === 'recording' && !capture.controller.signal.aborted) capture.wakeLock = lock;
+    else await lock.release();
+  } catch { /* Recording can continue when the browser denies a screen wake lock. */ }
+}
+
 function releaseRecording(capture: Capture) {
   window.clearTimeout(capture.timer);
+  void capture.wakeLock?.release().catch(() => {});
+  capture.wakeLock = undefined;
   const recorder = capture.recorder;
   if (recorder) {
     recorder.ondataavailable = null;

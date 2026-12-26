@@ -83,6 +83,28 @@ test('square stops the microphone and inserts the transcript into an editable dr
   expect(deliveries(mockAside.socketMessages)).toHaveLength(0);
 });
 
+test('a ten-minute recording stops into the draft and releases the screen wake lock', async ({ page, mockAside }, testInfo) => {
+  await page.clock.install();
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'wakeLock', {
+      configurable: true,
+      value: { request: async () => {
+        document.documentElement.dataset.wakeLock = 'held';
+        return { release: async () => { document.documentElement.dataset.wakeLock = 'released'; } };
+      } },
+    });
+  });
+  await prepare(page, route => route.fulfill({ json: { text: 'Long transcript.' } }));
+  await press(page.getByRole('button', { name: 'Start dictation' }), testInfo);
+  await expect(page.locator('html')).toHaveAttribute('data-wake-lock', 'held');
+  await page.clock.fastForward(598_000);
+  await expect(page.getByRole('button', { name: 'Stop recording' })).toBeVisible();
+  await page.clock.fastForward(2_000);
+  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue('Long transcript.');
+  await expect(page.locator('html')).toHaveAttribute('data-wake-lock', 'released');
+  expect(deliveries(mockAside.socketMessages)).toHaveLength(0);
+});
+
 test('arrow waits for transcription, then sends exactly once', async ({ page, mockAside }, testInfo) => {
   let finish = () => {};
   const pending = new Promise<void>(resolve => { finish = resolve; });
