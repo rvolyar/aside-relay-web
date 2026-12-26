@@ -39,6 +39,40 @@ function transferFileKey(file: File) {
   return JSON.stringify([file.name, file.size, file.type, file.lastModified]);
 }
 
+export function deduplicateClipboardImages(files: File[]): File[] | Promise<File[]> {
+  const imageSizes = new Set<number>();
+  const repeatedSizes = new Set<number>();
+  for (const file of files) {
+    if (!isImage(file)) continue;
+    if (imageSizes.has(file.size)) repeatedSizes.add(file.size);
+    imageSizes.add(file.size);
+  }
+  return repeatedSizes.size ? deduplicateByContent(files, repeatedSizes) : files;
+}
+
+function isImage(file: File) {
+  return file.type.startsWith('image/')
+    || (!file.type && /\.(?:avif|gif|heic|heif|jpe?g|png|webp)$/i.test(file.name));
+}
+
+async function deduplicateByContent(files: File[], repeatedSizes: ReadonlySet<number>) {
+  const images = new Set<string>();
+  const distinct: File[] = [];
+  for (const file of files) {
+    if (isImage(file) && repeatedSizes.has(file.size)) {
+      // Clipboard views can wrap identical bytes with different file metadata.
+      try {
+        const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+        const key = new Uint8Array(digest).join(',');
+        if (images.has(key)) continue;
+        images.add(key);
+      } catch { /* Keep files that cannot be compared and let upload handle them. */ }
+    }
+    distinct.push(file);
+  }
+  return distinct;
+}
+
 export function hasLocalFileReference(transfer: DataTransfer) {
   const uriList = transfer.getData('text/uri-list').split(/\r?\n/);
   const uris = uriList.map(uri => uri.trim()).filter(uri => uri && !uri.startsWith('#'));

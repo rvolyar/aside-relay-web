@@ -74,6 +74,47 @@ test('HEIC uploads use the converted JPEG preview and can be sent', async ({ pag
   await expect(page.getByRole('button', { name: 'Send message' })).toBeEnabled();
 });
 
+for (const source of ['file and item lists', 'item list only']) {
+  test(`paste deduplicates image copies from the ${source}`, async ({ page }) => {
+    const uploaded: string[] = [];
+    await page.route('**/api/upload', route => {
+      const name = decodeURIComponent(route.request().headers()['x-filename']);
+      const id = `pasted-image-${uploaded.push(name)}`;
+      return route.fulfill({ json: { id, name, mime: 'image/gif', bytes: 42, url: '/api/upload/' + id } });
+    });
+    await page.goto(`/c/${SESSION_A}`);
+    const draft = page.getByRole('textbox', { name: 'Message' });
+    await draft.fill('Keep this text.');
+    const paste = () => draft.evaluate((element, itemsOnly) => {
+      const pixels = Uint8Array.from(atob('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'), char => char.charCodeAt(0));
+      const other = pixels.slice();
+      other[13] = 255;
+      const original = new File([pixels], 'clipboard.gif', { type: 'image/gif', lastModified: 0 });
+      const mirrored = new File([pixels], 'clipboard.gif', { type: 'image/gif', lastModified: 1 });
+      const distinct = new File([other], 'another.gif', { type: 'image/gif', lastModified: 0 });
+      const clipboard = new DataTransfer();
+      if (itemsOnly) clipboard.items.add(original);
+      clipboard.items.add(mirrored);
+      clipboard.items.add(distinct);
+      Object.defineProperty(clipboard, 'files', { value: itemsOnly ? [] : [original, distinct] });
+      return !element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: clipboard, bubbles: true, cancelable: true }));
+    }, source === 'item list only');
+    const original = page.getByRole('button', { name: 'Remove clipboard.gif', exact: true });
+    const distinct = page.getByRole('button', { name: 'Remove another.gif', exact: true });
+    expect(await paste()).toBe(true);
+    await expect(original).toHaveCount(1);
+    await expect(distinct).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
+    expect(uploaded).toEqual(['clipboard.gif', 'another.gif']);
+    expect(await paste()).toBe(true);
+    await expect(original).toHaveCount(2);
+    await expect(distinct).toHaveCount(2);
+    await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
+    expect(uploaded).toEqual(['clipboard.gif', 'another.gif', 'clipboard.gif', 'another.gif']);
+    await expect(draft).toHaveValue('Keep this text.');
+  });
+}
+
 test('PDF, Word, audio, and movie clipboard files join one draft once and can be sent', async ({ page, mockAside, isMobile }) => {
   const documents = [
     { name: 'Meeting notes.pdf', type: 'application/pdf', contents: '%PDF-1.7 PDF example' },

@@ -9,7 +9,7 @@ import { ModelPicker, useModelSelection } from './ModelPicker';
 import type { ContextReference } from './ContextPicker';
 import { useVoiceDictation } from './useVoiceDictation';
 import { HapticPress, HapticTarget } from './haptics';
-import { ATTACHMENT_ACCEPT, hasFileItems, hasLocalFileReference, readTransferFiles } from './attachmentInputs';
+import { ATTACHMENT_ACCEPT, deduplicateClipboardImages, hasFileItems, hasLocalFileReference, readTransferFiles } from './attachmentInputs';
 
 const ContextPicker = lazy(() => import('./ContextPicker').then(module => ({ default: module.ContextPicker })));
 
@@ -35,6 +35,7 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
   const folderInput = useRef<HTMLInputElement>(null);
   const [attachmentDrafts, setAttachmentDrafts] = useState<Record<string, Attachment[]>>({});
   const attachmentDraftsRef = useRef(new Map<string, Attachment[]>());
+  const [clipboardReads, setClipboardReads] = useState(() => new Map<string, number>());
   const attachments = attachmentDrafts[draftKey] ?? [];
   function updateAttachments(key: string, update: (current: Attachment[]) => Attachment[]) {
     const next = update(attachmentDraftsRef.current.get(key) ?? []);
@@ -117,7 +118,7 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
       document.fonts.removeEventListener('loadingdone', resizeInput);
     };
   }, [isExpanded, draftHeightLimit, isDictating]);
-  const hasIncompleteUpload = attachments.some(attachment => !attachment.upload);
+  const hasIncompleteUpload = clipboardReads.has(draftKey) || attachments.some(attachment => !attachment.upload);
   const hasFailedUpload = attachments.some(attachment => attachment.hasError);
   const hasInput = draft.length > 0 || attachments.length > 0;
   const hasDraftContent = draft.trim().length > 0 || attachments.some(attachment => attachment.upload);
@@ -186,11 +187,29 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
     }
   }
 
-  function attachTransferredFiles(transfer: DataTransfer | null) {
+  async function addClipboardFiles(files: File[]) {
+    const distinct = deduplicateClipboardImages(files);
+    if (Array.isArray(distinct)) return addFiles(distinct);
+    function countRead(change: 1 | -1) {
+      setClipboardReads(current => {
+        const next = new Map(current);
+        const count = (next.get(draftKey) ?? 0) + change;
+        if (count > 0) next.set(draftKey, count);
+        else next.delete(draftKey);
+        return next;
+      });
+    }
+    countRead(1);
+    try { return addFiles(await distinct); }
+    finally { countRead(-1); }
+  }
+
+  function attachTransferredFiles(transfer: DataTransfer | null, source: 'clipboard' | 'drop') {
     if (!transfer) return false;
     const files = readTransferFiles(transfer);
     if (files.length) {
-      void addFiles(files);
+      if (source === 'clipboard') void addClipboardFiles(files);
+      else void addFiles(files);
       return true;
     }
     if (!hasFileItems(transfer) && !hasLocalFileReference(transfer)) return false;
@@ -292,7 +311,7 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
       <span {...stylex.props(styles.tapTarget, isNewChat && styles.browserWhenComposerActive)}><motion.button type="button" aria-haspopup="dialog" aria-label="Open browser" {...stylex.props(styles.browser, ui.glass, isMobileKeyboard && styles.keyboardBrowser)} whileTap={shouldReduceMotion ? undefined : { scale: .96 }} onPointerDown={event => { if (event.pointerType === 'touch') { event.preventDefault(); onBrowser(); } }} onClick={onBrowser}><span {...stylex.props(styles.toolIcon)}><BrowserIcon size={17} /></span><span {...stylex.props(isMobileKeyboard && styles.keyboardBrowserLabel, isMobileKeyboard && textSize >= 175 && styles.largeBrowserLabel)}>Browser</span></motion.button><HapticTarget onTap={onBrowser} /></span>
       <ModelPicker selection={modelSelection} disabled={!chat.isReady || chat.isOpening || chat.isShowingCachedHistory || chat.isSending || !!chat.authError} isRunning={chat.isRunning} compact={isMobileKeyboard} />
     </div>
-    <form {...stylex.props(styles.composer, ui.glass, isExpanded && styles.expandedComposer)} onSubmit={event => { event.preventDefault(); void submit(); }} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); attachTransferredFiles(event.dataTransfer); }}>
+    <form {...stylex.props(styles.composer, ui.glass, isExpanded && styles.expandedComposer)} onSubmit={event => { event.preventDefault(); void submit(); }} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); attachTransferredFiles(event.dataTransfer, 'drop'); }}>
       <AnimatePresence initial={false} onExitComplete={flushPreviewRevokes}>
         {attachments.length > 0 && <motion.div key="attachments" {...stylex.props(styles.attachments)} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 82 }} exit={{ opacity: 0, height: 0 }} transition={{ duration: .18 }}>
           <AnimatePresence initial={false} onExitComplete={flushPreviewRevokes}>{attachments.map(attachment => <AttachmentItem key={attachment.key} attachment={attachment} onPreviewUnmount={markSubmittedPreviewUnmounted} onRemove={() => { if (attachment.preview) pendingPreviewRevokesRef.current.push(attachment.preview); updateAttachments(draftKey, current => current.filter(item => item.key !== attachment.key)); }} />)}</AnimatePresence>
@@ -309,7 +328,7 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
           {...stylex.props(useNativeFilePicker && styles.filePickerAnchor)}
           onChange={event => { void addFiles([...event.target.files || []]); event.target.value = ''; }} />
       </div>
-      <textarea ref={input} id="draft" aria-label="Message" placeholder={chat.authError ? 'Connect in Settings' : chat.isRunning ? 'Follow up' : 'Message'} rows={1} value={draft} disabled={isInputDisabled} {...stylex.props(styles.input, isExpanded && styles.expandedInput, isDictating && styles.dictationDraft, isDictating && dictationState.phase !== 'transcribing' && !draft && styles.hiddenDraft)} onChange={event => { draftRef.current = event.target.value; setDraft(event.target.value); }} onPaste={event => { if (attachTransferredFiles(event.clipboardData)) event.preventDefault(); }} onKeyDown={event => { if (event.key === 'Enter' && !isDictating && !event.shiftKey && !event.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) { event.preventDefault(); submit(); } }} />
+      <textarea ref={input} id="draft" aria-label="Message" placeholder={chat.authError ? 'Connect in Settings' : chat.isRunning ? 'Follow up' : 'Message'} rows={1} value={draft} disabled={isInputDisabled} {...stylex.props(styles.input, isExpanded && styles.expandedInput, isDictating && styles.dictationDraft, isDictating && dictationState.phase !== 'transcribing' && !draft && styles.hiddenDraft)} onChange={event => { draftRef.current = event.target.value; setDraft(event.target.value); }} onPaste={event => { if (attachTransferredFiles(event.clipboardData, 'clipboard')) event.preventDefault(); }} onKeyDown={event => { if (event.key === 'Enter' && !isDictating && !event.shiftKey && !event.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) { event.preventDefault(); submit(); } }} />
       {isDictating ? <div role="group" aria-label="Voice dictation" {...stylex.props(styles.dictationRow)}>
         <IconButton haptic={cancelDictation} ref={cancelDictationButton} label="Cancel dictation" style={{ width: 38, height: 38 }} onClick={event => cancelDictation(event.detail === 0)}><X size={20} strokeWidth={ICON_STROKE} aria-hidden="true" /></IconButton>
         {dictationState.phase === 'recording' ? <>
