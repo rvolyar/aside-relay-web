@@ -22,6 +22,34 @@ test('citation tags become numbered source links without exposing transport mark
   assert.doesNotMatch(result, /<\/?citation/)
 })
 
+test('legacy Google Maps place citations include the business name as a cross-platform fallback', () => {
+  const text = '<citation refs="shop">Local shop</citation>'
+  for (const url of [
+    'https://www.google.com/maps/place?q=place_id:ChIJ_example-123',
+    'https://maps.google.com/?q=place_id%3AChIJ_example-123',
+  ]) {
+    const result = formatCitations({ text, sources: [{ id: 'shop', url, title: "Sam's Repairs & Leather" }] })
+    const href = new URL(result.match(/\[1\]\(<([^>]+)>/)?.[1])
+    assert.equal(href.origin + href.pathname, 'https://www.google.com/maps/search/')
+    assert.deepEqual(Object.fromEntries(href.searchParams), {
+      api: '1', query: "Sam's Repairs & Leather", query_place_id: 'ChIJ_example-123',
+    })
+  }
+})
+
+test('regular Maps links and similarly shaped links on other sites keep their destinations', () => {
+  const text = '<citation refs="shop">Local shop</citation>'
+  for (const url of [
+    'https://www.google.com/maps/search/?api=1&query=Main+Street&query_place_id=ChIJ_example-123',
+    'https://www.google.com/maps/dir/?api=1&destination=Main+Street',
+    'https://www.google.com/maps/place?q=Main+Street',
+    'https://www.google.com.example.org/maps/place?q=place_id:ChIJ_example-123',
+  ]) {
+    const result = formatCitations({ text, sources: [{ id: 'shop', url, title: 'Local shop' }] })
+    assert.equal(result.match(/\[1\]\(<([^>]+)>/)?.[1], url)
+  }
+})
+
 test('citation-looking text in inline and fenced code remains code', () => {
   const markdown = [
     '`<citation refs="primary">inline</citation>`',

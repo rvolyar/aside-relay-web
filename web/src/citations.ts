@@ -24,9 +24,10 @@ export function formatCitations({ text, sources, isStreaming = false }: { text: 
         if (tag.startsWith('</')) return (stack.pop() ?? []).map(source => {
           let index = references.indexOf(source.id);
           if (index < 0) { index = references.length; references.push(source.id); }
-          const url = source.url.replace(/[<>\s()]/g, character => encodeURIComponent(character));
-          const title = (CITATION_TITLE_PREFIX + (source.title || new URL(source.url).hostname)).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]/g, ' ');
-          return ` [${index + 1}](<${url}> "${title}")`;
+          const url = new URL(source.url);
+          const href = (mapsCitationHref(url, source.title) ?? source.url).replace(/[<>\s()]/g, character => encodeURIComponent(character));
+          const title = (CITATION_TITLE_PREFIX + (source.title || url.hostname)).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]/g, ' ');
+          return ` [${index + 1}](<${href}> "${title}")`;
         }).join('');
         const refs = tag.match(/\brefs\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
         const ids = new Set((refs?.[1] ?? refs?.[2] ?? '').split(/[\s,]+/).filter(Boolean));
@@ -44,4 +45,20 @@ export function formatCitations({ text, sources, isStreaming = false }: { text: 
 function isWebSource(value: string) {
   try { const url = new URL(value); return url.protocol === 'https:' || url.protocol === 'http:'; }
   catch { return false; }
+}
+
+function mapsCitationHref(url: URL, title?: string) {
+  const mapsHost = url.hostname === 'maps.google.com';
+  const mapsPath = /^\/maps(?:\/(?:place|search))?\/?$/.test(url.pathname);
+  if (!mapsHost && url.hostname !== 'www.google.com' && url.hostname !== 'google.com') return;
+  if (!mapsPath && !(mapsHost && url.pathname === '/')) return;
+
+  const query = title?.trim();
+  const legacyQuery = url.searchParams.get('q') ?? url.searchParams.get('query') ?? '';
+  const placeId = /^place_id:([\w-]+)$/i.exec(legacyQuery)?.[1];
+  if (!query || !placeId || url.searchParams.has('query_place_id')) return;
+
+  // The iOS Maps app can treat the legacy place ID as literal search text.
+  const search = new URLSearchParams({ api: '1', query, query_place_id: placeId });
+  return `https://www.google.com/maps/search/?${search}`;
 }
