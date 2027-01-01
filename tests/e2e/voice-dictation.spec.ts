@@ -3,23 +3,37 @@ import { expect, SESSION_A, test } from './fixture';
 
 declare global {
   interface Window {
-    dictationTest: { tracksStopped: number };
+    dictationTest: { tracksStopped: number; startup: string[]; allowMic?: () => void };
   }
 }
 
-async function installMicrophone(page: Page) {
-  await page.addInitScript(() => {
-    window.dictationTest = { tracksStopped: 0 };
+async function installMicrophone(page: Page, holdMic: boolean) {
+  await page.addInitScript(holdMic => {
+    const state: Window['dictationTest'] = { tracksStopped: 0, startup: [] };
+    window.dictationTest = state;
     const track = new EventTarget();
-    const stop = () => { window.dictationTest.tracksStopped += 1; };
+    const stop = () => { state.tracksStopped += 1; };
     const stream = {
       getTracks: () => [Object.assign(track, { stop })],
       getAudioTracks: () => [track],
     };
     Object.defineProperty(navigator, 'mediaDevices', {
       configurable: true,
-      value: { getUserMedia: async () => stream },
+      value: { getUserMedia: async () => {
+        state.startup.push('mic requested');
+        if (holdMic) await new Promise<void>(resolve => { state.allowMic = resolve; });
+        return stream;
+      } },
     });
+    if (holdMic) {
+      class MeterContext extends AudioContext {
+        constructor() {
+          super();
+          state.startup.push('meter created');
+        }
+      }
+      Object.defineProperty(window, 'AudioContext', { configurable: true, value: MeterContext });
+    }
 
     class Recorder extends EventTarget {
       state = 'inactive';
@@ -27,7 +41,7 @@ async function installMicrophone(page: Page) {
       ondataavailable: ((event: BlobEvent) => void) | null = null;
       onstop: ((event: Event) => void) | null = null;
       static isTypeSupported(type: string) { return type.startsWith('audio/webm'); }
-      start() { this.state = 'recording'; }
+      start() { this.state = 'recording'; state.startup.push('recording started'); }
       stop() {
         this.state = 'inactive';
         queueMicrotask(() => {
@@ -41,7 +55,7 @@ async function installMicrophone(page: Page) {
       }
     }
     Object.defineProperty(window, 'MediaRecorder', { configurable: true, value: Recorder });
-  });
+  }, holdMic);
 }
 
 async function press(button: Locator, testInfo: TestInfo) {
@@ -49,8 +63,8 @@ async function press(button: Locator, testInfo: TestInfo) {
   else await button.click();
 }
 
-async function prepare(page: Page, transcribe: (route: Route) => Promise<void>) {
-  await installMicrophone(page);
+async function prepare(page: Page, transcribe: (route: Route) => Promise<void>, holdMic = false) {
+  await installMicrophone(page, holdMic);
   await page.route('**/api/transcribe', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: { available: true } });
     return transcribe(route);
@@ -62,6 +76,33 @@ async function prepare(page: Page, transcribe: (route: Route) => Promise<void>) 
 function deliveries(messages: Record<string, unknown>[]) {
   return messages.filter(message => message.op === 'run' || message.op === 'continue');
 }
+
+test('records before starting the waveform and releases a canceled microphone request', async ({ page, mockAside }, testInfo) => {
+  await prepare(page, route => route.fulfill({ json: { text: 'The transcript is ready.' } }), true);
+  const mic = page.getByRole('button', { name: 'Start dictation' });
+  const stop = page.getByRole('button', { name: 'Stop recording' });
+  const cancel = page.getByRole('button', { name: 'Cancel dictation' });
+  await press(mic, testInfo);
+  await expect(cancel).toBeVisible();
+  await expect(stop).toBeHidden();
+  expect(await page.evaluate(() => window.dictationTest.startup)).toEqual(['mic requested']);
+
+  await press(cancel, testInfo);
+  await page.evaluate(() => window.dictationTest.allowMic?.());
+  await expect(mic).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.dictationTest.tracksStopped)).toBe(1);
+
+  await press(mic, testInfo);
+  await expect(cancel).toBeVisible();
+  await page.evaluate(() => window.dictationTest.allowMic?.());
+  await expect(stop).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.dictationTest.startup)).toEqual([
+    'mic requested', 'mic requested', 'recording started', 'meter created',
+  ]);
+  await press(stop, testInfo);
+  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue('The transcript is ready.');
+  expect(deliveries(mockAside.socketMessages)).toHaveLength(0);
+});
 
 test('square stops the microphone and inserts the transcript into an editable draft', async ({ page, mockAside }, testInfo) => {
   let recordings = 0;

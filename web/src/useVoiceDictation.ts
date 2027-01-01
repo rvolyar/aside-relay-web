@@ -100,11 +100,6 @@ export function useVoiceDictation(request: UseChat['request'], isConnected: bool
     }, { signal });
 
     try {
-      // Open the meter during the user gesture so Safari can enable its audio context.
-      try {
-        capture.audio = new AudioContext();
-        void capture.audio.resume().catch(() => {});
-      } catch { /* A meter is optional. */ }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (active.current !== capture) {
         stream.getTracks().forEach(track => track.stop());
@@ -139,8 +134,14 @@ export function useVoiceDictation(request: UseChat['request'], isConnected: bool
       const startedAt = performance.now();
       capture.phase = 'recording';
       capture.timer = window.setTimeout(() => finish(capture), MAX_RECORDING_MS);
+      setState({ phase: 'recording', startedAt });
       void keepScreenAwake(capture);
-      setState({ phase: 'recording', startedAt, analyser: createAnalyser(capture.audio, stream) });
+      // Let the recorder and controls start before setting up the optional waveform.
+      window.setTimeout(() => {
+        if (active.current !== capture || capture.phase !== 'recording') return;
+        const analyser = createAnalyser(capture, stream);
+        if (analyser) setState({ phase: 'recording', startedAt, analyser });
+      }, 100);
     } catch (error) {
       const name = error instanceof Error ? error.name : '';
       const message = name === 'NotAllowedError' || name === 'SecurityError' ? 'Allow microphone access to dictate a message.'
@@ -188,12 +189,14 @@ export function useVoiceDictation(request: UseChat['request'], isConnected: bool
   };
 }
 
-function createAnalyser(audio: AudioContext | undefined, stream: MediaStream) {
-  if (!audio) return undefined;
+function createAnalyser(capture: Capture, stream: MediaStream) {
   try {
+    const audio = new AudioContext();
+    capture.audio = audio;
     const analyser = audio.createAnalyser();
     analyser.fftSize = 256;
     audio.createMediaStreamSource(stream).connect(analyser);
+    void audio.resume().catch(() => {});
     return analyser;
   } catch { return undefined; }
 }

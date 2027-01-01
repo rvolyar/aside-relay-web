@@ -335,7 +335,10 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
           <RecordingMeter startedAt={dictationState.startedAt} analyser={dictationState.analyser} />
           <IconButton haptic label="Stop recording" title="Stop recording and add to draft" style={{ width: 38, height: 38 }} onClick={() => dictation.stop()}><Square size={13} fill="currentColor" aria-hidden="true" /></IconButton>
           <HapticPress rounded disabled={!canSendDictation}><motion.button type="button" aria-label={dictationSubmitLabel} title={dictationSubmitLabel} disabled={!canSendDictation} {...stylex.props(styles.send)} whileTap={shouldReduceMotion ? undefined : { scale: .88 }} onClick={() => dictation.stop(transcriptHandler({ draftKey, revision, send: { draft: draftRef.current, attachments: attachmentDraftsRef.current.get(draftKey) } }))}><ArrowUp size={22} strokeWidth={2.2} aria-hidden="true" /></motion.button></HapticPress>
-        </> : <span role="status" {...stylex.props(styles.dictationStatus)}>{dictationState.phase === 'starting' ? 'Waiting for microphone…' : 'Transcribing…'}</span>}
+        </> : dictationState.phase === 'starting' ? <span role="status" {...stylex.props(styles.dictationStatus, styles.micStartup)}>
+          <Mic size={17} strokeWidth={ICON_STROKE} aria-hidden="true" />
+          <span {...stylex.props(styles.micStartupLabel)}>Opening microphone…</span>
+        </span> : <span role="status" {...stylex.props(styles.dictationStatus)}>Transcribing…</span>}
       </div> : <div {...stylex.props(styles.submitActions)}>
         {dictation.isAvailable && <IconButton haptic={startDictation} ref={micButton} label="Start dictation" aria-describedby={dictationState?.phase === 'error' ? 'dictation-error' : undefined} style={{ width: 38, height: 38 }} onClick={event => startDictation(event.detail === 0)}><Mic size={21} strokeWidth={ICON_STROKE} aria-hidden="true" /></IconButton>}
         {chat.isRunning && !hasInput
@@ -437,6 +440,12 @@ const styles = stylex.create({
   waveform: { flex: 1, minWidth: 0, height: 24, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 'clamp(2px, .45vw, 5px)', overflow: 'hidden', paddingInline: 2, color: tokens.primary },
   waveformBar: { width: 3, minWidth: 2, height: 20, borderRadius: 3, backgroundColor: 'currentColor' },
   dictationStatus: { color: tokens.muted, fontSize: '.8125rem' },
+  micStartup: { display: 'flex', alignItems: 'center', gap: 8 },
+  micStartupLabel: {
+    animationName: stylex.keyframes({ from: { opacity: 0 }, to: { opacity: 1 } }),
+    animationDelay: '1200ms', animationFillMode: 'backwards',
+    animationDuration: { default: '120ms', '@media (prefers-reduced-motion: reduce)': '1ms' },
+  },
   dictationWarning: { order: -1, display: 'flex', gridColumn: '1 / -1', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 10, gap: 6, color: tokens.danger, fontSize: '.8125rem', overflowWrap: 'anywhere' },
   stop: { width: 38, height: 38, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderStyle: 'solid', borderColor: tokens.primary, backgroundColor: tokens.primary, color: tokens.primaryForeground, flexShrink: 0 },
   tapTarget: { position: 'relative', display: 'flex', flexShrink: 0 },
