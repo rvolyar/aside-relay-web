@@ -205,7 +205,7 @@ test('silence and transcription errors never send the existing draft', async ({ 
   const draft = page.getByRole('textbox', { name: 'Message' });
   await draft.fill('Still waiting for my voice note.');
   mockAside.allowConsoleError(/status of 503|load resource/);
-  for (const error of [/No speech detected/, /Could not transcribe|Whisper is unavailable/]) {
+  for (const error of [/No speech detected/, /Whisper is unavailable on the Mac/]) {
     await press(page.getByRole('button', { name: 'Start dictation' }), testInfo);
     await press(page.getByRole('button', { name: 'Transcribe and send' }), testInfo);
     await expect(page.getByText(error)).toBeVisible();

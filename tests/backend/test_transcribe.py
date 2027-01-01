@@ -92,6 +92,24 @@ class DictationTest(support.IsolatedBackendTest):
             self.assertNotIn("private", str(caught.exception))
 
     @skipUnless(transcribe._ffmpeg(), "FFmpeg is required to verify the real audio converter")
+    async def test_mp4_with_audio_before_metadata_is_transcribed(self):
+        path = self.root / "recording.mp4"
+        subprocess.run([
+            transcribe._ffmpeg(), "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "sine=duration=40", "-c:a", "aac", "-b:a", "64k", str(path),
+        ], check=True, capture_output=True, timeout=6)
+        recording = path.read_bytes()
+        self.assertLess(recording.index(b"mdat"), recording.index(b"moov"))
+        with patch.object(transcribe, "_socket", return_value=Path("/worker.sock")), \
+                patch.object(transcribe, "_infer", new_callable=AsyncMock, return_value="Transcript.") as infer:
+            async with support.api_client() as client:
+                response = await client.post("/api/transcribe", headers={"Content-Type": "audio/mp4"}, content=recording)
+            self.assertEqual(response.status_code, 200, response.json())
+            self.assertEqual(response.json(), {"text": "Transcript."})
+            with wave.open(io.BytesIO(infer.await_args.args[1]), "rb") as wav:
+                self.assertGreaterEqual(wav.getnframes(), 40 * 16_000)
+
+    @skipUnless(transcribe._ffmpeg(), "FFmpeg is required to verify the real audio converter")
     async def test_real_ffmpeg_normalizes_both_browser_formats_and_rejects_long_audio(self):
         ffmpeg = transcribe._ffmpeg()
         for demuxer, options in [

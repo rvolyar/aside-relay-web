@@ -875,6 +875,7 @@ async def api_transcribe(request: Request):
     try:
         text = await transcribe.transcript(request.headers.get("content-type", ""), request.stream())
     except transcribe.TranscriptionError as exc:
+        log.info("Dictation failed (HTTP %s): %s", exc.status, exc)
         raise HTTPException(exc.status, str(exc)) from exc
     return JSONResponse({"text": text}, headers={"Cache-Control": "no-store"})
 

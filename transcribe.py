@@ -98,13 +98,16 @@ async def _read_audio(chunks: AsyncIterable[bytes]) -> bytearray:
 
 
 async def _normalize(ffmpeg: str, audio: bytearray, demuxer: str) -> bytes:
-    # Restrict the demuxer and protocols to piped audio. Stop producing samples one
-    # sample beyond the duration limit so even incorrect input timestamps stay bounded.
+    # MP4 metadata can follow the audio. Cache the bounded input so FFmpeg can
+    # seek back to the audio after reading the metadata.
+    input_options = ["-protocol_whitelist", "pipe", "-i", "pipe:0"]
+    if demuxer == "mov":
+        input_options = ["-protocol_whitelist", "cache,pipe", "-read_ahead_limit", "-1", "-i", "cache:pipe:0"]
     try:
         process = await asyncio.create_subprocess_exec(
             ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror",
-            "-max_alloc", str(32 * 1024 * 1024), "-protocol_whitelist", "pipe",
-            "-f", demuxer, "-threads", "1", "-i", "pipe:0", "-map", "0:a:0",
+            "-max_alloc", str(32 * 1024 * 1024),
+            "-f", demuxer, "-threads", "1", *input_options, "-map", "0:a:0",
             "-vn", "-sn", "-dn", "-filter_threads", "1",
             "-af", f"aresample={SAMPLE_RATE},atrim=end_sample={MAX_DECODED_SAMPLES + 1}",
             "-ac", "1", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1",

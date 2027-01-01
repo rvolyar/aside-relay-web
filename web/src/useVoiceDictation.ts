@@ -8,6 +8,15 @@ const MAX_RECORDING_BYTES = 24 * 1024 * 1024;
 const TRANSCRIPTION_TIMEOUT_MS = 5 * 60_000;
 const MIME_TYPES = ['audio/webm;codecs=opus', 'audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg'];
 const INTERRUPTED = 'Recording was interrupted. Try again.';
+const DICTATION_ERRORS: Partial<Record<number, string>> = {
+  400: 'No audio was received. Try recording again.',
+  408: 'Uploading the recording took too long. Try a shorter recording.',
+  413: 'The recording exceeds the dictation limit. Try a shorter recording.',
+  415: 'Relay could not read that recording. Try recording again.',
+  429: 'Whisper is already transcribing. Try again shortly.',
+  503: 'Whisper is unavailable on the Mac. Try again shortly.',
+  504: 'Transcription timed out. Try a shorter recording.',
+};
 
 type TranscriptHandler = (text: string) => void;
 export type DictationState = { phase: 'starting' | 'transcribing' }
@@ -159,8 +168,11 @@ export function useVoiceDictation(request: UseChat['request'], isConnected: bool
       const response = await request('/api/transcribe', { method: 'POST', body: audio, signal: capture.controller.signal });
       const value: unknown = await response.json();
       text = isRecord(value) && typeof value.text === 'string' ? value.text.trim() : '';
-    } catch {
-      fail(capture, 'Could not transcribe the recording. Try again.');
+    } catch (error) {
+      const status = error instanceof Error && 'status' in error && typeof error.status === 'number' ? error.status : 0;
+      fail(capture, DICTATION_ERRORS[status] ?? (error instanceof TypeError
+        ? 'Could not reach Relay. Check your connection and try again.'
+        : 'Could not transcribe the recording. Try again.'));
       return;
     }
     if (active.current !== capture) return;
