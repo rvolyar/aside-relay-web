@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefCallback } from 'react';
 import * as stylex from '@stylexjs/stylex';
-import { ArrowUp, FileAudio, FileText, FileVideo, Mic, Plus, Square, X } from 'lucide-react';
+import { ArrowUp, FileAudio, FileText, FileVideo, LoaderCircle, Mic, Plus, Square, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { tokens } from './tokens.stylex';
 import { ICON_STROKE, OPEN_DIALOG_SELECTOR, BrowserIcon, IconButton, Sheet, styles as ui } from './ui';
@@ -14,7 +14,7 @@ import { ATTACHMENT_ACCEPT, deduplicateClipboardImages, hasFileItems, hasLocalFi
 const ContextPicker = lazy(() => import('./ContextPicker').then(module => ({ default: module.ContextPicker })));
 
 type Attachment = { key: string; preview?: string; name: string; mime: string; upload?: UploadAttachment; hasError?: boolean };
-type DictationTarget = { draftKey: string; revision: number; send?: { draft: string; attachments?: Attachment[] } };
+type DictationTarget = { draftKey: string; revision: number; focusDraft?: boolean; send?: { draft: string; attachments?: Attachment[] } };
 const MAX_ATTACHMENTS = 12;
 const COMPACT_DRAFT_HEIGHT = 28;
 const MAX_DRAFT_HEIGHT = 160;
@@ -276,6 +276,7 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
       draftRef.current = nextDraft;
       setDraft(nextDraft);
       if (target.send) notify('Dictation added to your draft for review.');
+      if (!target.focusDraft && matchMedia('(pointer: coarse)').matches) return;
       requestAnimationFrame(() => {
         if (target.draftKey === draftKeyRef.current && target.revision === revisionRef.current
           && document.activeElement === document.body && !document.querySelector(OPEN_DIALOG_SELECTOR)) {
@@ -328,17 +329,20 @@ export function Composer({ chat, onBrowser, draft, draftKey, setDraft, revision,
           {...stylex.props(useNativeFilePicker && styles.filePickerAnchor)}
           onChange={event => { void addFiles([...event.target.files || []]); event.target.value = ''; }} />
       </div>
-      <textarea ref={input} id="draft" aria-label="Message" placeholder={chat.authError ? 'Connect in Settings' : chat.isRunning ? 'Follow up' : 'Message'} rows={1} value={draft} disabled={isInputDisabled} {...stylex.props(styles.input, isExpanded && styles.expandedInput, isDictating && styles.dictationDraft, isDictating && dictationState.phase !== 'transcribing' && !draft && styles.hiddenDraft)} onChange={event => { draftRef.current = event.target.value; setDraft(event.target.value); }} onPaste={event => { if (attachTransferredFiles(event.clipboardData, 'clipboard')) event.preventDefault(); }} onKeyDown={event => { if (event.key === 'Enter' && !isDictating && !event.shiftKey && !event.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) { event.preventDefault(); submit(); } }} />
+      <textarea ref={input} id="draft" aria-label="Message" placeholder={chat.authError ? 'Connect in Settings' : chat.isRunning ? 'Follow up' : 'Message'} rows={1} value={draft} disabled={isInputDisabled} {...stylex.props(styles.input, isExpanded && styles.expandedInput, isDictating && styles.dictationDraft, isDictating && !draft && styles.hiddenDraft)} onChange={event => { draftRef.current = event.target.value; setDraft(event.target.value); }} onPaste={event => { if (attachTransferredFiles(event.clipboardData, 'clipboard')) event.preventDefault(); }} onKeyDown={event => { if (event.key === 'Enter' && !isDictating && !event.shiftKey && !event.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) { event.preventDefault(); submit(); } }} />
       {isDictating ? <div role="group" aria-label="Voice dictation" {...stylex.props(styles.dictationRow)}>
         <IconButton haptic={cancelDictation} ref={cancelDictationButton} label="Cancel dictation" style={{ width: 38, height: 38 }} onClick={event => cancelDictation(event.detail === 0)}><X size={20} strokeWidth={ICON_STROKE} aria-hidden="true" /></IconButton>
         {dictationState.phase === 'recording' ? <>
           <RecordingMeter startedAt={dictationState.startedAt} analyser={dictationState.analyser} />
-          <IconButton haptic label="Stop recording" title="Stop recording and add to draft" style={{ width: 38, height: 38 }} onClick={() => dictation.stop()}><Square size={13} fill="currentColor" aria-hidden="true" /></IconButton>
+          <IconButton haptic={() => dictation.stop()} label="Stop recording" title="Stop recording and add to draft" style={{ width: 38, height: 38 }}
+            onClick={event => dictation.stop(transcriptHandler({ draftKey, revision, focusDraft: event.detail === 0 }))}>
+            <Square size={13} fill="currentColor" aria-hidden="true" />
+          </IconButton>
           <HapticPress rounded disabled={!canSendDictation}><motion.button type="button" aria-label={dictationSubmitLabel} title={dictationSubmitLabel} disabled={!canSendDictation} {...stylex.props(styles.send)} whileTap={shouldReduceMotion ? undefined : { scale: .88 }} onClick={() => dictation.stop(transcriptHandler({ draftKey, revision, send: { draft: draftRef.current, attachments: attachmentDraftsRef.current.get(draftKey) } }))}><ArrowUp size={22} strokeWidth={2.2} aria-hidden="true" /></motion.button></HapticPress>
-        </> : dictationState.phase === 'starting' ? <span role="status" {...stylex.props(styles.dictationStatus, styles.micStartup)}>
-          <Mic size={17} strokeWidth={ICON_STROKE} aria-hidden="true" />
-          <span {...stylex.props(styles.micStartupLabel)}>Opening microphone…</span>
-        </span> : <span role="status" {...stylex.props(styles.dictationStatus)}>Transcribing…</span>}
+        </> : <span role="status" {...stylex.props(styles.dictationStatus)}>
+          <LoaderCircle size={15} strokeWidth={ICON_STROKE} aria-hidden="true" {...stylex.props(styles.dictationSpinner)} />
+          {dictationState.phase === 'starting' ? 'Opening mic…' : 'Transcribing…'}
+        </span>}
       </div> : <div {...stylex.props(styles.submitActions)}>
         {dictation.isAvailable && <IconButton haptic={startDictation} ref={micButton} label="Start dictation" aria-describedby={dictationState?.phase === 'error' ? 'dictation-error' : undefined} style={{ width: 38, height: 38 }} onClick={event => startDictation(event.detail === 0)}><Mic size={21} strokeWidth={ICON_STROKE} aria-hidden="true" /></IconButton>}
         {chat.isRunning && !hasInput
@@ -434,17 +438,16 @@ const styles = stylex.create({
   submitActions: { display: 'flex', gridColumn: 3, alignItems: 'center', gap: 4, minWidth: 0 },
   dictationRow: { gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, minHeight: 38 },
   dictationDraft: { order: -1, gridColumn: '1 / -1', padding: '6px 10px 4px' },
-  hiddenDraft: { display: 'none' },
+  hiddenDraft: { display: { default: 'none', ':focus': 'block' } },
   recordingDot: { flexShrink: 0, width: 7, height: 7, borderRadius: '50%', backgroundColor: tokens.danger },
-  dictationTimer: { flexShrink: 0, color: tokens.text, fontSize: '.8125rem', fontVariantNumeric: 'tabular-nums' },
-  waveform: { flex: 1, minWidth: 0, height: 24, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 'clamp(2px, .45vw, 5px)', overflow: 'hidden', paddingInline: 2, color: tokens.primary },
-  waveformBar: { width: 3, minWidth: 2, height: 20, borderRadius: 3, backgroundColor: 'currentColor' },
-  dictationStatus: { color: tokens.muted, fontSize: '.8125rem' },
-  micStartup: { display: 'flex', alignItems: 'center', gap: 8 },
-  micStartupLabel: {
-    animationName: stylex.keyframes({ from: { opacity: 0 }, to: { opacity: 1 } }),
-    animationDelay: '1200ms', animationFillMode: 'backwards',
-    animationDuration: { default: '120ms', '@media (prefers-reduced-motion: reduce)': '1ms' },
+  dictationTimer: { flexShrink: 0, minWidth: '4ch', color: tokens.text, fontSize: '.8125rem', fontVariantNumeric: 'tabular-nums' },
+  waveform: { flex: 1, minWidth: 0, height: 24, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'clamp(1px, .35vw, 3px)', overflow: 'hidden', marginInline: 6, color: tokens.muted },
+  waveformBar: { flex: '1 1 0', maxWidth: 3, height: 22, borderRadius: 3, backgroundColor: 'currentColor' },
+  dictationStatus: { flex: 1, minWidth: 0, marginInlineEnd: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, color: tokens.text, fontSize: '.8125rem' },
+  dictationSpinner: {
+    flexShrink: 0, color: tokens.muted,
+    animationName: { default: stylex.keyframes({ to: { transform: 'rotate(360deg)' } }), '@media (prefers-reduced-motion: reduce)': 'none' },
+    animationDuration: '850ms', animationTimingFunction: 'linear', animationIterationCount: 'infinite',
   },
   dictationWarning: { order: -1, display: 'flex', gridColumn: '1 / -1', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 10, gap: 6, color: tokens.danger, fontSize: '.8125rem', overflowWrap: 'anywhere' },
   stop: { width: 38, height: 38, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderStyle: 'solid', borderColor: tokens.primary, backgroundColor: tokens.primary, color: tokens.primaryForeground, flexShrink: 0 },

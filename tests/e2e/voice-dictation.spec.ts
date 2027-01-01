@@ -104,6 +104,46 @@ test('records before starting the waveform and releases a canceled microphone re
   expect(deliveries(mockAside.socketMessages)).toHaveLength(0);
 });
 
+test('an empty mobile composer stays anchored throughout dictation', async ({ page, isMobile }, testInfo) => {
+  test.skip(!isMobile, 'Checks the touch composer layout.');
+  await page.setViewportSize({ width: 402, height: 874 });
+  let finish = () => {};
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  await prepare(page, async route => {
+    await pending;
+    await route.fulfill({ json: { text: 'A short dictated draft.' } });
+  }, true);
+  const mic = page.getByRole('button', { name: 'Start dictation' });
+  const stop = page.getByRole('button', { name: 'Stop recording' });
+  const composer = page.locator('#composer form');
+  const draft = page.getByRole('textbox', { name: 'Message' });
+  const initial = await composer.boundingBox();
+  if (!initial) throw new Error('The composer must be visible before starting dictation.');
+  const expectAnchored = async () => {
+    const current = await composer.boundingBox();
+    if (!current) throw new Error('The composer must remain visible throughout dictation.');
+    expect(Math.abs(current.y - initial.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(current.height - initial.height)).toBeLessThanOrEqual(1);
+  };
+  try {
+    await press(mic, testInfo);
+    await expect(page.getByRole('button', { name: 'Cancel dictation' })).toBeVisible();
+    await expectAnchored();
+    await page.evaluate(() => window.dictationTest.allowMic?.());
+    await expect(stop).toBeVisible();
+    await expectAnchored();
+    await press(stop, testInfo);
+    await expect(page.getByText('Transcribing…')).toBeVisible();
+    await expectAnchored();
+    await expect(draft).toBeHidden();
+  } finally {
+    finish();
+  }
+  await expect(draft).toHaveValue('A short dictated draft.');
+  await expect(draft).not.toBeFocused();
+  await expectAnchored();
+});
+
 test('square stops the microphone and inserts the transcript into an editable draft', async ({ page, mockAside }, testInfo) => {
   let recordings = 0;
   await prepare(page, async route => {
@@ -181,7 +221,9 @@ test('native haptic taps start and stop dictation once', async ({ page, isMobile
     await page.getByRole('button', { name, exact: true })
       .locator('xpath=following-sibling::input[@data-haptic-target]').tap();
   }
-  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue('Voice with haptics.');
+  const draft = page.getByRole('textbox', { name: 'Message' });
+  await expect(draft).toHaveValue('Voice with haptics.');
+  await expect(draft).not.toBeFocused();
   expect(recordings).toBe(1);
   expect(deliveries(mockAside.socketMessages)).toHaveLength(0);
 });
