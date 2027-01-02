@@ -67,6 +67,42 @@ async function openChat(page: Page) {
   await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible();
 }
 
+test('sidebar search keeps its shape and results above the iPhone keyboard', async ({ page, mockAside }) => {
+  const screen = { width: 402, height: 874 };
+  await page.setViewportSize(screen);
+  await openChat(page);
+  const resting = { ...screen, offsetTop: 0, innerHeight: screen.height, layoutHeight: screen.height };
+  await setViewport(page, resting);
+  await page.getByRole('button', { name: 'Open conversations' }).tap();
+  const drawer = page.getByRole('dialog', { name: 'Conversation menu' });
+  const sidebar = drawer.getByRole('complementary', { name: 'Conversations' });
+  const search = sidebar.getByRole('textbox', { name: 'Search conversations' });
+  const initialWidth = await search.evaluate(input => input.clientWidth);
+  await search.tap();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveCSS('outline-style', 'none');
+  await setViewport(page, { ...resting, height: 458 });
+  await expect.poll(() => drawer.evaluate(element => element.getBoundingClientRect().bottom)).toBeCloseTo(458, 0);
+  await expect(sidebar.getByRole('button', { name: 'Settings' })).toBeHidden();
+
+  const query = mockAside.sessions[0].title;
+  await search.fill(query);
+  await expect(sidebar.getByText(query, { exact: true })).toBeVisible();
+  expect(await search.evaluate(input => input.clientWidth)).toBe(initialWidth);
+  await sidebar.getByRole('button', { name: 'Clear search' }).tap();
+  await expect(search).toHaveValue('');
+  await expect(search).toBeFocused();
+  expect(await search.evaluate(input => input.clientWidth)).toBe(initialWidth);
+
+  await search.fill(query);
+  await search.press('Enter');
+  await expect(search).not.toBeFocused();
+  await expect(search).toHaveValue(query);
+  await setViewport(page, resting);
+  await expect.poll(() => drawer.evaluate(element => element.getBoundingClientRect().bottom)).toBeCloseTo(screen.height, 0);
+  await expect(sidebar.getByRole('button', { name: 'Settings' })).toBeVisible();
+});
+
 test('the phone transcript scrolls behind the transparent controls and ends above them', async ({ page, mockAside }, testInfo) => {
   const screen = requiredViewport(page);
   mockAside.workspace = {

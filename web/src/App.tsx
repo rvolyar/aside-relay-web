@@ -601,6 +601,38 @@ function Drawer({ children, onClose }: { children: React.ReactNode; onClose: () 
       });
     };
   }, []);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    const viewport = window.visualViewport;
+    if (!dialog || !viewport || !matchMedia('(pointer: coarse)').matches) return;
+    let layoutWidth = window.innerWidth;
+    let expandedHeight = Math.max(window.innerHeight, document.documentElement.clientHeight);
+    let frame = 0;
+    const fitDrawer = () => {
+      const layoutHeight = Math.max(window.innerHeight, document.documentElement.clientHeight);
+      expandedHeight = layoutWidth === window.innerWidth ? Math.max(expandedHeight, layoutHeight) : layoutHeight;
+      layoutWidth = window.innerWidth;
+      const keyboardOnscreen = viewport.scale === 1 && expandedHeight - viewport.height > 150;
+      dialog.style.height = keyboardOnscreen ? `${viewport.height}px` : '';
+      dialog.style.top = keyboardOnscreen ? `${viewport.offsetTop}px` : '';
+      if (keyboardOnscreen) dialog.style.setProperty('--sidebar-actions-display', 'none');
+      else dialog.style.removeProperty('--sidebar-actions-display');
+    };
+    const scheduleFit = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(fitDrawer);
+    };
+    fitDrawer();
+    viewport.addEventListener('resize', scheduleFit);
+    viewport.addEventListener('scroll', scheduleFit);
+    window.addEventListener('resize', scheduleFit);
+    return () => {
+      cancelAnimationFrame(frame);
+      viewport.removeEventListener('resize', scheduleFit);
+      viewport.removeEventListener('scroll', scheduleFit);
+      window.removeEventListener('resize', scheduleFit);
+    };
+  }, []);
   return <dialog ref={ref} tabIndex={-1} data-motion-overlay="" aria-label="Conversation menu" {...stylex.props(styles.drawer)} onKeyDown={trapDialogFocus} onCancel={event => { event.preventDefault(); onClose(); }}>
     <motion.button type="button" tabIndex={-1} data-overlay-backdrop="" aria-label="Close conversation menu" {...stylex.props(styles.drawerBackdrop)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: shouldReduceMotion ? .1 : .2 }} onClick={onClose} />
     {/* A full transform can run on the compositor while the sidebar mounts. */}

@@ -112,6 +112,7 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
   const [nativeError, setNativeError] = useState(false);
   const [refreshRevision, setRefreshRevision] = useState(0);
   const [debouncedQuery, setDebouncedQuery] = useState('');
+  const searchInput = useRef<HTMLInputElement>(null);
   const chatSessionsRef = useRef(chat.sessions);
   const nativeSessionsRef = useRef(nativeSessions);
   const nativeQueryRef = useRef('');
@@ -273,7 +274,19 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
   }}>
     <div {...stylex.props(styles.top)}><span {...stylex.props(styles.brand)}><img src="/icons/mark.svg" width={24} height={24} alt="" aria-hidden="true" />{APP_NAME}</span>{isDrawer && <IconButton haptic label="Close conversations" onClick={onClose}><X size={22} strokeWidth={ICON_STROKE} /></IconButton>}</div>
     <div {...stylex.props(styles.newChatRow)}><HapticPress grow><button {...stylex.props(styles.newChat)} onClick={onNew}><Plus size={20} strokeWidth={ICON_STROKE} />New chat</button></HapticPress>{onNewIncognito && <HapticPress><button type="button" aria-label="New incognito chat" {...stylex.props(styles.incognito)} onClick={onNewIncognito}><EyeOff size={17} strokeWidth={ICON_STROKE} aria-hidden="true" />Incognito</button></HapticPress>}</div>
-    <div {...stylex.props(styles.search)}><Search size={17} strokeWidth={ICON_STROKE} aria-hidden="true" /><input inputMode="search" enterKeyHint="search" maxLength={300} aria-label="Search conversations" placeholder="Search chats and messages" value={chat.searchQuery} onChange={event => chat.setSearchQuery(event.target.value)} {...stylex.props(styles.searchInput)} />{chat.searchQuery && <button {...stylex.props(styles.clear)} aria-label="Clear search" onClick={() => chat.setSearchQuery('')}><X size={16} /></button>}</div>
+    <form role="search" aria-label="Conversation search" {...stylex.props(styles.search)}
+      onSubmit={event => { event.preventDefault(); searchInput.current?.blur(); }}
+      onClick={event => { if (event.target === event.currentTarget) searchInput.current?.focus({ preventScroll: true }); }}>
+      <Search size={17} strokeWidth={ICON_STROKE} aria-hidden="true" {...stylex.props(styles.searchIcon)} />
+      <input ref={searchInput} inputMode="search" enterKeyHint="search" maxLength={300} aria-label="Search conversations"
+        placeholder="Search chats and messages" value={chat.searchQuery} onChange={event => chat.setSearchQuery(event.target.value)}
+        {...stylex.props(styles.searchInput)} />
+      {chat.searchQuery && <button type="button" {...stylex.props(styles.clear)} aria-label="Clear search"
+        onMouseDown={event => event.preventDefault()}
+        onClick={() => { chat.setSearchQuery(''); searchInput.current?.focus({ preventScroll: true }); }}>
+        <X size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />
+      </button>}
+    </form>
     {isShowingAll && <div {...stylex.props(styles.controls)}>
       <div {...stylex.props(styles.segment)}><button type="button" aria-pressed={view === 'active'} {...stylex.props(styles.control, view === 'active' && styles.activeControl)} onClick={() => setView('active')}>Chats</button><button type="button" aria-pressed={view === 'archived'} {...stylex.props(styles.control, view === 'archived' && styles.activeControl)} onClick={() => setView('archived')}><span>Archive</span></button></div>
       <IconButton label={sort === 'newest' ? 'Newest first' : 'Oldest first'} onClick={() => setSort(current => current === 'newest' ? 'oldest' : 'newest')}><ArrowDownUp size={17} strokeWidth={ICON_STROKE} /></IconButton>
@@ -310,7 +323,9 @@ export function Sidebar({ chat, drafts, metadata, isDrawer, onClose, onNew, onNe
           style={{ height: '100%' }} computeItemKey={(_, row) => rowKey(row)} itemContent={(_, row) => renderRow(row)} />}
       {!rows.length && <p role="status" {...stylex.props(styles.empty)}>{isLoadingRecent || isExpanded && (isLoadingNative || !isCurrentQuery) ? 'Loading conversations…' : nativeError ? 'Could not load conversations.' : chat.isLoadingSessions ? 'Loading conversations…' : chat.authError ? 'Connect in Settings to see your conversations.' : chat.searchQuery || projectIds.length || statuses.length ? 'No matching conversations' : view === 'archived' ? 'No archived conversations.' : 'Your conversations will appear here.'}</p>}
     </div>
-    {!isLoadingRecent && !chat.searchQuery.trim() && (isShowingAll || !showPinned || recentSessions.length > recentLimit || chat.hasMore) && <Button {...stylex.props(styles.showAll)} aria-expanded={isShowingAll} onClick={() => { if (!isShowingAll) refreshProjects(); setShowingAll(!isShowingAll); setView('active'); setProjectIds([]); setStatuses([]); setFilterMenu(undefined); }}>{isShowingAll ? 'Show recent' : 'Show all'}<ChevronRight size={16} aria-hidden="true" /></Button>}
+    {!isLoadingRecent && !chat.searchQuery.trim() && (isShowingAll || !showPinned || recentSessions.length > recentLimit || chat.hasMore) && <div {...stylex.props(styles.showAll)}>
+      <Button aria-expanded={isShowingAll} onClick={() => { if (!isShowingAll) refreshProjects(); setShowingAll(!isShowingAll); setView('active'); setProjectIds([]); setStatuses([]); setFilterMenu(undefined); }}>{isShowingAll ? 'Show recent' : 'Show all'}<ChevronRight size={16} aria-hidden="true" /></Button>
+    </div>}
     <div {...stylex.props(styles.bottom)}>
       <HapticPress fullWidth><button {...stylex.props(styles.nav)} onClick={onBrowser}><BrowserIcon size={19} />Browser</button></HapticPress>
       {onAddContext && <HapticPress fullWidth><button type="button" aria-haspopup="dialog" {...stylex.props(styles.nav)} onClick={onAddContext}><AtSign size={19} strokeWidth={ICON_STROKE} aria-hidden="true" />Add context</button></HapticPress>}
@@ -432,9 +447,10 @@ const styles = stylex.create({
   draftBadge: { flexShrink: 0, padding: '3px 6px', borderWidth: 1, borderStyle: 'solid', borderColor: tokens.border, borderRadius: 7, backgroundColor: tokens.canvas, color: tokens.muted, fontSize: '.6875rem', lineHeight: 1.1, fontWeight: 600 },
   newChatRow: { display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0, margin: '0 14px 12px' },
   newChat: { display: 'flex', alignItems: 'center', gap: 12, minHeight: 48, flex: 1, padding: '0 14px', borderWidth: 0, borderRadius: 14, backgroundColor: { default: tokens.canvas, ':hover': tokens.hover }, color: tokens.text, fontSize: '0.875rem', fontWeight: 550 },
-  search: { display: 'flex', alignItems: 'center', gap: 9, margin: '0 22px 10px', padding: '0 2px', color: tokens.muted, minHeight: 44, flexShrink: 0 },
-  searchInput: { borderWidth: 0, backgroundColor: 'transparent', color: tokens.text, width: '100%', minWidth: 0, fontSize: '1rem', padding: '10px 0' },
-  clear: { display: 'flex', alignItems: 'center', justifyContent: 'center', borderWidth: 0, color: tokens.muted, backgroundColor: 'transparent', minWidth: 32, minHeight: 44 },
+  search: { display: 'grid', gridTemplateColumns: '17px minmax(0, 1fr) 44px', alignItems: 'center', gap: 8, margin: '0 14px 10px', paddingInlineStart: 12, borderRadius: 14, borderWidth: 1, borderStyle: 'solid', borderColor: { default: tokens.border, ':focus-within': tokens.muted }, backgroundColor: tokens.canvas, color: tokens.muted, flexShrink: 0 },
+  searchIcon: { pointerEvents: 'none' },
+  searchInput: { borderWidth: 0, backgroundColor: 'transparent', color: tokens.text, width: '100%', minWidth: 0, minHeight: 44, fontSize: 'max(16px, 1rem)', padding: '0', outlineStyle: { ':focus-visible': 'none' }, '::placeholder': { color: tokens.muted, opacity: 1 } },
+  clear: { display: 'grid', placeItems: 'center', borderWidth: 0, borderRadius: 12, color: tokens.muted, backgroundColor: { default: 'transparent', ':hover': tokens.hover }, minHeight: 44 },
   list: { flex: 1, overflow: 'hidden', minHeight: 0, padding: '0 14px 16px', overscrollBehavior: 'contain' },
   recentScroller: { height: '100%', overflowY: 'auto', overscrollBehavior: 'contain' },
   controls: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4, padding: '0 14px 10px', flexShrink: 0 },
@@ -475,11 +491,11 @@ const styles = stylex.create({
   indicator: { width: 6, height: 6, borderRadius: '50%', backgroundColor: tokens.primary, flexShrink: 0 },
   attention: { width: 8, height: 8, borderRadius: '50%', borderWidth: 2, borderStyle: 'solid', borderColor: tokens.primary, flexShrink: 0 },
   failed: { width: 7, height: 7, borderRadius: '50%', backgroundColor: tokens.danger, flexShrink: 0 },
-  bottom: { borderTopWidth: 1, borderTopStyle: 'solid', borderTopColor: tokens.border, padding: '10px 14px', flexShrink: 0 },
+  bottom: { display: 'var(--sidebar-actions-display, block)', borderTopWidth: 1, borderTopStyle: 'solid', borderTopColor: tokens.border, padding: '10px 14px', flexShrink: 0 },
   nav: { display: 'flex', alignItems: 'center', gap: 12, minHeight: 48, width: '100%', borderWidth: 0, backgroundColor: { default: 'transparent', ':hover': tokens.hover }, color: tokens.text, padding: '0 12px', borderRadius: 12, fontSize: '0.875rem', textAlign: 'left' },
   connection: { width: 6, height: 6, borderRadius: '50%', backgroundColor: tokens.muted, marginLeft: 'auto' },
   connected: { backgroundColor: tokens.primary },
   empty: { fontSize: '0.875rem', lineHeight: 1.6, color: tokens.muted, padding: 12 },
   more: { marginTop: 12, width: '100%', backgroundColor: 'transparent' },
-  showAll: { margin: '0 14px 12px', flexShrink: 0 },
+  showAll: { display: 'var(--sidebar-actions-display, grid)', margin: '0 14px 12px', flexShrink: 0 },
 });

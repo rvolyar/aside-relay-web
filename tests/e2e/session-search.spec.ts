@@ -26,5 +26,5 @@ test('opens an archived conversation from a highlighted message match', async ({
   await expect(hit.getByRole('img', { name: 'Archived chat' })).toBeVisible();
   await hit.click();
   await expect(page).toHaveURL(`/c/${id}`);
-  await expect(page.getByText('Find an Olivia Rodrigo CD.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('main', { name: 'Chat' }).getByText('Find an Olivia Rodrigo CD.', { exact: true })).toBeVisible();
 });
